@@ -122,7 +122,7 @@ export function MemoryPanel({
         <SheetHeader>
           <div className="flex items-center justify-between pr-8">
             <SheetTitle className="flex items-center gap-2">
-              <Brain className="size-4 text-violet-500" />
+              <Brain className="size-4 text-primary" />
               用户记忆
             </SheetTitle>
             <Button
@@ -153,14 +153,14 @@ export function MemoryPanel({
           ) : (
             Object.entries(groups).map(([cat, items]) => (
               <div key={cat} className="space-y-2">
-                <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                   {cat}
                 </div>
                 {items.map((m) => (
                   <div
                     key={m.id}
                     className={cn(
-                      "rounded-xl border border-white/60 bg-white/50 p-3 backdrop-blur-md",
+                      "rounded-xl border border-border bg-card p-3",
                       !m.enabled && "opacity-50",
                     )}
                   >
@@ -171,7 +171,7 @@ export function MemoryPanel({
                           value={editDraft}
                           onChange={(e) => setEditDraft(e.target.value)}
                           rows={2}
-                          className="w-full resize-none rounded-lg bg-white/80 p-2 text-sm outline-none ring-1 ring-cyan-400/50"
+                          className="w-full resize-none rounded-lg bg-background p-2 text-sm text-foreground outline-none ring-1 ring-primary/40"
                         />
                         <div className="flex justify-end gap-1">
                           <Button
@@ -195,7 +195,7 @@ export function MemoryPanel({
                       </div>
                     ) : (
                       <div className="flex items-start gap-2">
-                        <div className="flex-1 text-sm text-slate-700">{m.content}</div>
+                        <div className="flex-1 text-sm text-foreground">{m.content}</div>
                         <div className="flex shrink-0 items-center gap-1">
                           <StatusChip tone={m.source === "auto" ? "cyan" : "violet"}>
                             {m.source === "auto" ? "自动" : "手动"}
@@ -230,13 +230,13 @@ export function MemoryPanel({
           )}
         </div>
 
-        <div className="border-t border-white/50 p-3">
+        <div className="border-t border-border p-3">
           <div className="flex gap-2">
             <input
               value={newCategory}
               onChange={(e) => setNewCategory(e.target.value)}
               placeholder="分类"
-              className="h-8 w-24 rounded-lg border border-white/60 bg-white/50 px-2 text-xs outline-none focus:border-cyan-400/60"
+              className="h-8 w-24 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
             />
             <input
               value={newContent}
@@ -245,7 +245,7 @@ export function MemoryPanel({
                 if (e.key === "Enter") add()
               }}
               placeholder="新增一条记忆…"
-              className="h-8 flex-1 rounded-lg border border-white/60 bg-white/50 px-2 text-sm outline-none focus:border-cyan-400/60"
+              className="h-8 flex-1 rounded-lg border border-input bg-background px-2 text-sm text-foreground outline-none focus:border-primary"
             />
             <Button size="icon" onClick={add} disabled={!newContent.trim()}>
               <Plus className="size-4" />

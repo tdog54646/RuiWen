@@ -68,21 +68,18 @@ function EmptyState({
   return (
     <div className="flex flex-col items-center justify-center py-14 text-center">
       <motion.div
-        initial={{ scale: 0.8, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        transition={{ type: "spring", stiffness: 300, damping: 24 }}
-        className="relative mb-6"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.3, ease: "easeOut" }}
+        className="mb-6 flex size-14 items-center justify-center rounded-2xl bg-accent text-accent-foreground"
       >
-        <div className="absolute inset-0 rounded-full bg-gradient-to-br from-cyan-400/40 to-violet-500/40 blur-2xl" />
-        <div className="relative flex size-16 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-violet-500 shadow-lg shadow-violet-500/30">
-          <Sparkles className="size-7 text-white" />
-        </div>
+        <Sparkles className="size-6" />
       </motion.div>
 
-      <h3 className="text-gradient text-2xl font-bold tracking-tight">
+      <h3 className="text-2xl font-bold tracking-tight text-foreground">
         向知识库提问
       </h3>
-      <p className="mt-2 text-sm text-slate-400">
+      <p className="mt-2 text-sm text-muted-foreground">
         支持多轮追问，AI 会记住上下文与你
       </p>
 
@@ -93,10 +90,10 @@ function EmptyState({
               key={s}
               type="button"
               onClick={() => onSuggestion?.(s)}
-              className="group flex items-center justify-between gap-3 rounded-xl border border-white/60 bg-white/40 px-4 py-3 text-left text-sm text-slate-600 backdrop-blur-md transition-all hover:border-cyan-400/40 hover:bg-white/70 hover:shadow-md hover:text-slate-800"
+              className="group flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-left text-sm text-muted-foreground transition-colors hover:border-primary/30 hover:bg-accent hover:text-accent-foreground"
             >
               <span>{s}</span>
-              <ArrowRight className="size-4 shrink-0 text-slate-300 transition-all group-hover:translate-x-0.5 group-hover:text-cyan-500" />
+              <ArrowRight className="size-4 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-accent-foreground" />
             </button>
           ))}
         </div>
@@ -124,9 +121,9 @@ function MessageItem({
     const imgs = imageUrls && imageUrls.length > 0 ? imageUrls : undefined
     return (
       <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.25, ease: "easeOut" }}
         className="flex flex-col items-end gap-1.5"
       >
         {imgs && (
@@ -136,13 +133,13 @@ function MessageItem({
                 key={url + idx}
                 src={url}
                 alt="附件"
-                className="max-h-52 rounded-2xl rounded-br-md object-cover shadow-md shadow-violet-500/20 ring-1 ring-white/30"
+                className="max-h-52 rounded-2xl rounded-br-md object-cover shadow-sm ring-1 ring-border"
               />
             ))}
           </div>
         )}
         {content && (
-          <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-gradient-to-br from-cyan-500 to-violet-500 px-4 py-2.5 text-sm leading-relaxed text-white shadow-md shadow-violet-500/20">
+          <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm leading-relaxed text-primary-foreground shadow-sm">
             {content}
           </div>
         )}
@@ -150,25 +147,25 @@ function MessageItem({
     )
   }
 
-  // AI：无气泡，渐变头像 + 内容铺开（更适合长 Markdown，视觉更轻盈高级）
+  // AI：无气泡，头像 + 内容铺开（更适合长 Markdown，视觉更轻盈高级）
   return (
     <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.25, ease: "easeOut" }}
       className="flex gap-3"
     >
-      <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400/20 to-violet-500/20 text-violet-600 ring-1 ring-white/50">
+      <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
         <Bot className="size-4" />
       </div>
-      <div className="min-w-0 flex-1 pt-0.5 text-slate-700">
+      <div className="min-w-0 flex-1 pt-0.5 text-foreground">
         {content ? (
           <MarkdownRenderer content={content} className="prose-sm max-w-none" />
         ) : (
-          <span className="text-sm text-slate-400">思考中…</span>
+          <span className="text-sm text-muted-foreground">思考中…</span>
         )}
         {streaming && (
-          <span className="ml-0.5 inline-block h-4 w-[2px] animate-pulse rounded-full bg-violet-500 align-middle" />
+          <span className="ml-0.5 inline-block h-4 w-[2px] animate-pulse rounded-full bg-primary align-middle" />
         )}
         {sources && sources.length > 0 && <Recommendations sources={sources} />}
         {draft && <DraftCard draft={draft} />}
@@ -180,9 +177,9 @@ function MessageItem({
 /** 回答下方「为您推荐」：命中知识库的文章，点击跳转详情页。 */
 function Recommendations({ sources }: { sources: SourceArticle[] }) {
   return (
-    <div className="mt-3 rounded-xl border border-white/60 bg-white/40 p-3 backdrop-blur-md">
-      <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-        <Sparkles className="size-3.5 text-violet-500" />
+    <div className="mt-3 rounded-xl border border-border bg-muted/50 p-3">
+      <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+        <Sparkles className="size-3.5 text-primary" />
         为您推荐
       </div>
       <ol className="space-y-1.5">
@@ -190,9 +187,9 @@ function Recommendations({ sources }: { sources: SourceArticle[] }) {
           <li key={s.postId}>
             <Link
               href={`/app/posts/${s.postId}`}
-              className="group flex items-start gap-2 text-sm text-slate-600 transition-colors hover:text-violet-600"
+              className="group flex items-start gap-2 text-sm text-foreground transition-colors hover:text-primary"
             >
-              <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded bg-violet-100 text-[11px] font-medium text-violet-600">
+              <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded bg-accent text-[11px] font-medium text-accent-foreground">
                 {i + 1}
               </span>
               <span className="underline-offset-2 group-hover:underline">

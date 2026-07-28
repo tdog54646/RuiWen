@@ -108,14 +108,14 @@ export function AIInput({
                 <img
                   src={url}
                   alt="附件"
-                  className="size-16 rounded-lg object-cover ring-1 ring-black/10"
+                  className="size-16 rounded-lg object-cover ring-1 ring-border"
                 />
                 <button
                   type="button"
                   onClick={() => setAttachedImageUrls((prev) => prev.filter((_, i) => i !== idx))}
                   aria-label="移除图片"
                   title="移除图片"
-                  className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur transition-opacity hover:bg-black/70"
+                  className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full bg-foreground/70 text-background backdrop-blur transition-colors hover:bg-foreground"
                 >
                   <X className="size-3" />
                 </button>
@@ -131,12 +131,12 @@ export function AIInput({
           className={cn(
             "max-w-xl rounded-3xl py-4 pr-16",
             hasImage ? "pl-10" : "pl-4",
-            "bg-black/5 dark:bg-white/5",
-            "text-wrap text-black dark:text-white",
-            "placeholder:text-black/50 dark:placeholder:text-white/50",
-            "border-none ring-black/20 dark:ring-white/20",
+            "bg-muted",
+            "text-wrap text-foreground",
+            "placeholder:text-muted-foreground",
+            "border-none border-border/0",
             "resize-none overflow-y-auto",
-            "focus-visible:ring-0 focus-visible:ring-offset-0",
+            "focus-visible:border-none focus-visible:ring-2 focus-visible:ring-primary/25 focus-visible:ring-offset-0",
             "transition-[height] duration-100 ease-out",
             "[&::-webkit-resizer]:hidden",
           )}
@@ -168,14 +168,14 @@ export function AIInput({
             aria-label="上传图片"
             title="上传图片"
             className={cn(
-              "absolute top-1/2 -translate-y-1/2 rounded-xl px-1 py-1 transition-all duration-200 disabled:opacity-40",
-              "left-3 bg-black/5 dark:bg-white/5",
+              "absolute top-1/2 -translate-y-1/2 rounded-xl px-1 py-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40",
+              "left-3",
             )}
           >
             {imageUploading ? (
-              <Loader2 className="size-4 animate-spin text-black/70 dark:text-white/70" />
+              <Loader2 className="size-4 animate-spin" />
             ) : (
-              <ImagePlus className="size-4 text-black/70 dark:text-white/70" />
+              <ImagePlus className="size-4" />
             )}
           </button>
         )}
@@ -213,19 +213,17 @@ export function AIInput({
                 : "语音输入"
           }
           className={cn(
-            "absolute top-1/2 -translate-y-1/2 rounded-xl px-1 py-1 transition-all duration-200 disabled:opacity-40",
+            "absolute top-1/2 -translate-y-1/2 rounded-xl px-1 py-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40",
             "right-10",
-            voiceStatus === "connecting" || voiceStatus === "recording"
-              ? "animate-pulse bg-red-500/15"
-              : "bg-black/5 dark:bg-white/5",
+            (voiceStatus === "connecting" || voiceStatus === "recording") && "animate-pulse bg-red-500/15",
           )}
         >
           {voiceStatus === "stopping" ? (
-            <Loader2 className="size-4 animate-spin text-black/70 dark:text-white/70" />
+            <Loader2 className="size-4 animate-spin" />
           ) : (
             <Mic
               className={cn(
-                "size-4 text-black/70 dark:text-white/70",
+                "size-4",
                 (voiceStatus === "connecting" || voiceStatus === "recording") && "text-red-500",
               )}
             />
@@ -239,16 +237,16 @@ export function AIInput({
           disabled={disabled || (!isStreaming && !inputValue.trim() && attachedImageUrls.length === 0)}
           aria-label={isStreaming ? "停止生成" : "发送"}
           className={cn(
-            "absolute right-3 top-1/2 -translate-y-1/2 rounded-xl bg-black/5 px-1 py-1 transition-all duration-200 dark:bg-white/5",
+            "absolute right-3 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm transition-all duration-200 hover:opacity-90",
             showAction
               ? "scale-100 opacity-100"
-              : "pointer-events-none scale-95 opacity-0",
+              : "pointer-events-none scale-90 opacity-0",
           )}
         >
           {isStreaming ? (
-            <Square className="size-4 text-black/70 dark:text-white/70" />
+            <Square className="size-4" />
           ) : (
-            <CornerRightUp className="size-4 text-black/70 dark:text-white/70" />
+            <CornerRightUp className="size-4" />
           )}
         </button>
         </div>
