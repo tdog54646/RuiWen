@@ -7,12 +7,11 @@ import {
   EmptyState,
   MessageBanner,
   PageHeader,
-  StatusChip,
   StudioShell,
 } from "@/components/ui/studio"
 import { knowpostService } from "@/lib/api/knowpost"
 import type { FeedItem } from "@/lib/types/knowpost"
-import { Sparkles, Loader2 } from "lucide-react"
+import { Loader2 } from "lucide-react"
 
 const PAGE_SIZE = 20
 
@@ -97,20 +96,7 @@ export default function HomePage() {
 
   return (
     <StudioShell>
-      <PageHeader
-        badge={
-          <StatusChip icon={Sparkles} tone="violet">
-            知识流
-          </StatusChip>
-        }
-        title="Line"
-        subtitle="发现同学们 freshly 分享的知识与灵感"
-        chips={
-          !loading && items.length > 0 ? (
-            <StatusChip>已加载 {items.length} 篇知文</StatusChip>
-          ) : null
-        }
-      />
+      <PageHeader title="Line" subtitle="发现同学们 freshly 分享的知识与灵感" />
 
       <MessageBanner tone="error" show={!!error}>
         {error}
