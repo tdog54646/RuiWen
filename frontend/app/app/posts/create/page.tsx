@@ -18,15 +18,12 @@ import {
 import { AnimatePresence, motion } from "framer-motion"
 import {
   GlassCard,
-  StatusChip,
+  MessageBanner,
   StudioShell,
   Toggle,
 } from "@/components/ui/studio"
 import { cn } from "@/lib/utils"
 import {
-  AlertCircle,
-  CheckCircle2,
-  FileText,
   ImagePlus,
   Lock,
   Globe2,
@@ -40,7 +37,7 @@ const DynamicEditor = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="flex min-h-[600px] w-full items-center justify-center rounded-xl bg-white/40 text-sm text-slate-400 backdrop-blur">
+      <div className="flex min-h-[600px] w-full items-center justify-center rounded-xl bg-muted text-sm text-muted-foreground">
         <span className="studio-shimmer rounded-full px-4 py-1.5 text-transparent">
           编辑器加载中
         </span>
@@ -60,11 +57,11 @@ export default function CreatePage() {
     <Suspense
       fallback={
         <StudioShell>
-          <div className="glass-surface glass-border relative rounded-2xl p-8">
-            <h1 className="text-gradient text-2xl font-bold tracking-tight">
+          <div className="relative rounded-2xl border border-border bg-card p-8 shadow-sm">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">
               创建新内容
             </h1>
-            <p className="mt-1 text-sm text-slate-500">加载中…</p>
+            <p className="mt-1 text-sm text-muted-foreground">加载中…</p>
           </div>
         </StudioShell>
       }
@@ -153,13 +150,12 @@ function CreatePageContent() {
   const loginNext = isEditMode && editId
     ? `/app/posts/create?editId=${editId}`
     : "/app/posts/create"
-  const charCount = content.length
 
   if (isLoading) {
     return (
       <StudioShell>
         <CenterCard title={pageTitle}>
-          <p className="text-sm text-slate-500">正在检查登录状态…</p>
+          <p className="text-sm text-muted-foreground">正在检查登录状态…</p>
         </CenterCard>
       </StudioShell>
     )
@@ -170,7 +166,7 @@ function CreatePageContent() {
       <StudioShell>
         <CenterCard title={pageTitle} subtitle={pageSubtitle}>
           <div className="flex items-center justify-between gap-3">
-            <p className="text-sm text-slate-500">登录后可继续操作</p>
+            <p className="text-sm text-muted-foreground">登录后可继续操作</p>
             <Link href={`/login?next=${encodeURIComponent(loginNext)}`}>
               <Button size="sm">去登录</Button>
             </Link>
@@ -184,7 +180,7 @@ function CreatePageContent() {
     return (
       <StudioShell>
         <CenterCard title={pageTitle} subtitle={pageSubtitle}>
-          <div className="text-sm text-slate-500">加载中…</div>
+          <div className="text-sm text-muted-foreground">加载中…</div>
         </CenterCard>
       </StudioShell>
     )
@@ -367,71 +363,35 @@ function CreatePageContent() {
     <StudioShell>
       {/* Hero */}
       <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-        className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.3, ease: "easeOut" }}
+        className="flex flex-col gap-1"
       >
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium backdrop-blur",
-                isEditMode
-                  ? "bg-amber-100/70 text-amber-700"
-                  : "bg-violet-100/70 text-violet-700",
-              )}
-            >
-              {isEditMode ? (
-                <FileText className="size-3" />
-              ) : (
-                <Sparkles className="size-3" />
-              )}
-              {isEditMode ? "编辑模式" : "创作模式"}
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/60 px-2.5 py-1 text-[11px] text-slate-500 backdrop-blur">
-              <span
-                className={cn(
-                  "size-1.5 rounded-full",
-                  postId ? "bg-emerald-400 studio-pulse" : "bg-slate-300",
-                )}
-              />
-              {postId ? `草稿 #${postId.slice(-6)}` : "尚未生成草稿"}
-            </span>
-          </div>
-          <div>
-            <h1 className="text-gradient text-3xl font-bold tracking-tight md:text-4xl">
-              {pageTitle}
-            </h1>
-            <p className="mt-1.5 text-sm text-slate-500">{pageSubtitle}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <StatusChip icon={FileText}>{charCount} 字</StatusChip>
-          <StatusChip icon={ImagePlus}>
-            {uploadedImages.length}/{MAX_IMAGES}
-          </StatusChip>
-        </div>
+        <h1 className="text-3xl font-bold tracking-tight text-foreground md:text-4xl">
+          {pageTitle}
+        </h1>
+        <p className="text-sm text-muted-foreground">{pageSubtitle}</p>
       </motion.div>
 
       {/* Bento grid */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* 标题 */}
         <GlassCard className="lg:col-span-8" delay={0.05}>
-          <Label className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+          <Label className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
             标题
           </Label>
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="为你的知文起一个标题…"
-            className="mt-2 w-full bg-transparent text-2xl font-semibold tracking-tight text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-300"
+            className="mt-2 w-full bg-transparent text-2xl font-semibold tracking-tight text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground/60"
           />
         </GlassCard>
 
         {/* 封面图 */}
         <GlassCard className="lg:col-span-4" delay={0.1}>
-          <Label className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+          <Label className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
             封面图片
           </Label>
           <div
@@ -442,15 +402,15 @@ function CreatePageContent() {
               }
               fileInputRef.current?.click()
             }}
-            className="group/drop mt-2 flex min-h-[124px] cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-white/40 text-center transition-colors hover:border-cyan-400/70 hover:bg-cyan-50/40"
+            className="group/drop mt-2 flex min-h-[124px] cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border bg-muted/50 text-center transition-colors hover:border-primary/40 hover:bg-accent"
           >
-            <div className="flex size-10 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400/20 to-violet-500/20 text-violet-600 transition-transform group-hover/drop:scale-110">
+            <div className="flex size-10 items-center justify-center rounded-full bg-accent text-accent-foreground transition-transform group-hover/drop:scale-110">
               <ImagePlus className="size-5" />
             </div>
-            <span className="text-sm font-medium text-slate-700">
+            <span className="text-sm font-medium text-foreground">
               {imageUploading ? "上传中…" : "点击上传图片"}
             </span>
-            <small className="text-xs text-slate-400">
+            <small className="text-xs text-muted-foreground">
               JPG · PNG · SVG · {uploadedImages.length}/{MAX_IMAGES}
             </small>
             <input
@@ -475,12 +435,12 @@ function CreatePageContent() {
                   <img
                     src={img.previewUrl}
                     alt=""
-                    className="aspect-square w-full cursor-pointer rounded-lg object-cover ring-1 ring-black/5"
+                    className="aspect-square w-full cursor-pointer rounded-lg object-cover ring-1 ring-border"
                     onClick={() => setPreviewUrl(img.previewUrl)}
                   />
                   <button
                     type="button"
-                    className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur transition-opacity group-hover:opacity-100"
+                    className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-foreground/70 text-background opacity-0 backdrop-blur transition-opacity group-hover:opacity-100"
                     onClick={() => removeImage(idx)}
                   >
                     <X className="size-3" />
@@ -499,10 +459,10 @@ function CreatePageContent() {
           contentClassName="flex flex-col"
         >
           <div className="mb-3 flex items-center justify-between">
-            <Label className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+            <Label className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
               内容正文
             </Label>
-            <span className="text-[11px] text-slate-400">Markdown · 实时预览</span>
+            <span className="text-[11px] text-muted-foreground">Markdown · 实时预览</span>
           </div>
           <DynamicEditor
             key={isEditMode ? `edit-${editId}` : "create"}
@@ -520,17 +480,17 @@ function CreatePageContent() {
             contentClassName="flex h-full flex-col"
           >
             <div className="mb-3 flex items-center justify-between">
-              <Label className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              <Label className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 知识摘要
               </Label>
               <div className="flex items-center gap-2">
                 <Sparkles
                   className={cn(
                     "size-3.5 transition-colors",
-                    aiSummaryEnabled ? "text-violet-500" : "text-slate-300",
+                    aiSummaryEnabled ? "text-primary" : "text-muted-foreground/40",
                   )}
                 />
-                <span className="text-xs text-slate-500">AI 摘要</span>
+                <span className="text-xs text-muted-foreground">AI 摘要</span>
                 <Toggle
                   checked={aiSummaryEnabled}
                   loading={aiSummaryLoading}
@@ -540,7 +500,7 @@ function CreatePageContent() {
             </div>
             <textarea
               id="summary"
-              className="min-h-[80px] flex-1 w-full resize-y rounded-xl border border-white/60 bg-white/50 p-3 text-sm outline-none transition-colors placeholder:text-slate-400 focus:border-cyan-400/60 focus:bg-white/70"
+              className="min-h-[80px] flex-1 w-full resize-y rounded-xl border border-input bg-background p-3 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
               placeholder="填写内容摘要（50字以内）"
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
@@ -550,7 +510,7 @@ function CreatePageContent() {
                 className={cn(
                   summary.trim().length > 50
                     ? "text-destructive"
-                    : "text-slate-400",
+                    : "text-muted-foreground",
                 )}
               >
                 {summary.trim().length} / 50
@@ -565,7 +525,7 @@ function CreatePageContent() {
 
           {/* 标签 */}
           <GlassCard delay={0.25}>
-            <Label className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+            <Label className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
               标签
             </Label>
             <div className="mt-2">
@@ -584,7 +544,7 @@ function CreatePageContent() {
               onClick={() => setVisiblePublic((prev) => !prev)}
             >
               <div className="flex items-center gap-3">
-                <div className="flex size-9 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-400/20 to-violet-500/20 text-violet-600">
+                <div className="flex size-9 items-center justify-center rounded-lg bg-accent text-accent-foreground">
                   {visiblePublic ? (
                     <Globe2 className="size-4" />
                   ) : (
@@ -592,10 +552,10 @@ function CreatePageContent() {
                   )}
                 </div>
                 <div>
-                  <div className="text-sm font-medium text-slate-800">
+                  <div className="text-sm font-medium text-foreground">
                     可见范围
                   </div>
-                  <small className="text-xs text-slate-400">
+                  <small className="text-xs text-muted-foreground">
                     {visiblePublic ? "公开 · 任何人可见" : "私密 · 仅自己可见"}
                   </small>
                 </div>
@@ -612,41 +572,19 @@ function CreatePageContent() {
 
       {/* 消息条 */}
       <div className="flex flex-col gap-2">
-        <AnimatePresence>
-          {error && (
-            <motion.div
-              initial={{ opacity: 0, y: -8, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -8, scale: 0.98 }}
-              transition={{ type: "spring", stiffness: 400, damping: 30 }}
-              className="flex items-center gap-2 rounded-xl border border-red-200/60 bg-red-50/70 px-4 py-2.5 text-sm text-red-600 backdrop-blur-md"
-            >
-              <AlertCircle className="size-4 shrink-0" />
-              {error}
-            </motion.div>
-          )}
-        </AnimatePresence>
-        <AnimatePresence>
-          {message && (
-            <motion.div
-              initial={{ opacity: 0, y: -8, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -8, scale: 0.98 }}
-              transition={{ type: "spring", stiffness: 400, damping: 30 }}
-              className="flex items-center gap-2 rounded-xl border border-emerald-200/60 bg-emerald-50/70 px-4 py-2.5 text-sm text-emerald-600 backdrop-blur-md"
-            >
-              <CheckCircle2 className="size-4 shrink-0" />
-              {message}
-            </motion.div>
-          )}
-        </AnimatePresence>
+        <MessageBanner tone="error" show={!!error}>
+          {error}
+        </MessageBanner>
+        <MessageBanner tone="success" show={!!message}>
+          {message}
+        </MessageBanner>
       </div>
 
       {/* 滑动发布 CTA */}
       <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.35, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ delay: 0.35, duration: 0.3, ease: "easeOut" }}
         className="flex flex-col items-center gap-3 pt-2"
       >
         <div className="glow-cta rounded-full">
@@ -674,7 +612,7 @@ function CreatePageContent() {
             }
           />
         </div>
-        <p className="text-xs text-slate-400">
+        <p className="text-xs text-muted-foreground">
           向右滑动 · {isEditMode ? "保存修改" : "发布你的知文"}
         </p>
       </motion.div>
@@ -686,16 +624,16 @@ function CreatePageContent() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm"
             onClick={() => setPreviewUrl(null)}
           >
             <motion.img
-              initial={{ scale: 0.92, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.92, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 300, damping: 26 }}
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
               src={previewUrl}
-              className="max-h-[90vh] max-w-[90vw] rounded-2xl shadow-2xl"
+              className="max-h-[90vh] max-w-[90vw] rounded-xl shadow-2xl"
               alt="预览"
             />
           </motion.div>
@@ -717,9 +655,9 @@ function CenterCard({
   children: React.ReactNode
 }) {
   return (
-    <div className="glass-surface glass-border mx-auto mt-10 w-full max-w-md rounded-2xl p-6">
-      <h1 className="text-gradient text-2xl font-bold tracking-tight">{title}</h1>
-      {subtitle && <p className="mt-1 text-sm text-slate-500">{subtitle}</p>}
+    <div className="mx-auto mt-10 w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-sm">
+      <h1 className="text-2xl font-bold tracking-tight text-foreground">{title}</h1>
+      {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
       <div className="mt-5">{children}</div>
     </div>
   )
