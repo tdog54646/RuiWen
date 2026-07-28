@@ -1,3 +1,8 @@
+/* Hallmark · genre: modern-minimal · theme: Ink & Indigo · nav: N1b · anchor hue: 277 (indigo)
+ * palette: paper oklch(0.99 0.003 277) · ink oklch(0.21 0.012 277) · accent oklch(0.50 0.20 277)
+ * display/body: Geist · outlier: Geist Mono · motion: minimal · tone: utilitarian-modern
+ * pre-emit critique: P5 H5 E5 S4 R5 V5
+ */
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -8,7 +13,7 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-sans);
+  --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
@@ -50,77 +55,88 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* ============================================================
+   Ink & Indigo — modern-minimal token system
+   Single restrained indigo accent (hue 277); neutrals tinted
+   toward the anchor for cohesion. Dark mode: lighter surfaces
+   climb, accent lifts in lightness.
+   ============================================================ */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  --background: oklch(0.99 0.003 277);
+  --foreground: oklch(0.21 0.012 277);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --card-foreground: oklch(0.21 0.012 277);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.21 0.012 277);
+  --primary: oklch(0.5 0.2 277);
+  --primary-foreground: oklch(0.99 0.003 277);
+  --secondary: oklch(0.965 0.006 277);
+  --secondary-foreground: oklch(0.21 0.012 277);
+  --muted: oklch(0.965 0.006 277);
+  --muted-foreground: oklch(0.52 0.014 277);
+  --accent: oklch(0.95 0.018 277);
+  --accent-foreground: oklch(0.45 0.19 277);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.809 0.105 251.813);
-  --chart-2: oklch(0.623 0.214 259.815);
-  --chart-3: oklch(0.546 0.245 262.881);
-  --chart-4: oklch(0.488 0.243 264.376);
-  --chart-5: oklch(0.424 0.199 265.638);
+  --border: oklch(0.922 0.006 277);
+  --input: oklch(0.922 0.006 277);
+  --ring: oklch(0.5 0.2 277);
+  --chart-1: oklch(0.5 0.2 277);
+  --chart-2: oklch(0.6 0.2 300);
+  --chart-3: oklch(0.62 0.15 230);
+  --chart-4: oklch(0.65 0.15 160);
+  --chart-5: oklch(0.72 0.15 75);
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-  --sidebar-elevated: oklch(0.99 0 0);
-  --sidebar-muted: oklch(0.96 0 0);
+  --sidebar: oklch(0.99 0.003 277);
+  --sidebar-foreground: oklch(0.21 0.012 277);
+  --sidebar-primary: oklch(0.5 0.2 277);
+  --sidebar-primary-foreground: oklch(0.99 0.003 277);
+  --sidebar-accent: oklch(0.95 0.018 277);
+  --sidebar-accent-foreground: oklch(0.45 0.19 277);
+  --sidebar-border: oklch(0.922 0.006 277);
+  --sidebar-ring: oklch(0.5 0.2 277);
+  --sidebar-elevated: oklch(1 0 0);
+  --sidebar-muted: oklch(0.965 0.006 277);
+
+  /* motion tokens (transform/opacity only) */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
+  --background: oklch(0.165 0.012 277);
+  --foreground: oklch(0.955 0.004 277);
+  --card: oklch(0.205 0.014 277);
+  --card-foreground: oklch(0.955 0.004 277);
+  --popover: oklch(0.205 0.014 277);
+  --popover-foreground: oklch(0.955 0.004 277);
+  --primary: oklch(0.62 0.18 277);
+  --primary-foreground: oklch(0.16 0.012 277);
+  --secondary: oklch(0.26 0.014 277);
+  --secondary-foreground: oklch(0.955 0.004 277);
+  --muted: oklch(0.26 0.014 277);
+  --muted-foreground: oklch(0.71 0.014 277);
+  --accent: oklch(0.3 0.05 277);
+  --accent-foreground: oklch(0.8 0.1 277);
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.809 0.105 251.813);
-  --chart-2: oklch(0.623 0.214 259.815);
-  --chart-3: oklch(0.546 0.245 262.881);
-  --chart-4: oklch(0.488 0.243 264.376);
-  --chart-5: oklch(0.424 0.199 265.638);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --ring: oklch(0.62 0.18 277);
+  --chart-1: oklch(0.62 0.19 277);
+  --chart-2: oklch(0.68 0.18 300);
+  --chart-3: oklch(0.7 0.14 230);
+  --chart-4: oklch(0.72 0.15 160);
+  --chart-5: oklch(0.78 0.14 75);
+  --sidebar: oklch(0.205 0.014 277);
+  --sidebar-foreground: oklch(0.955 0.004 277);
+  --sidebar-primary: oklch(0.62 0.18 277);
+  --sidebar-primary-foreground: oklch(0.16 0.012 277);
+  --sidebar-accent: oklch(0.3 0.05 277);
+  --sidebar-accent-foreground: oklch(0.8 0.1 277);
   --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
-  --sidebar-elevated: oklch(0.235 0 0);
-  --sidebar-muted: oklch(0.285 0 0);
+  --sidebar-ring: oklch(0.62 0.18 277);
+  --sidebar-elevated: oklch(0.24 0.014 277);
+  --sidebar-muted: oklch(0.26 0.014 277);
 }
 
 @layer base {
@@ -129,9 +145,15 @@
   }
   body {
     @apply bg-background text-foreground;
+    font-feature-settings: "cv11", "ss01";
+    font-variant-numeric: tabular-nums;
   }
   html {
     @apply font-sans;
+    overflow-x: clip;
+  }
+  body {
+    overflow-x: clip;
   }
 }
 
@@ -158,30 +180,29 @@
 }
 
 /* ============================================================
-   创作页 · 浅色玻璃 Bento（Creation Studio — Glass Bento）
+   Shared surfaces — modern-minimal redefinitions
+   These class names are consumed across the app (cards, inputs,
+   headings, CTAs). Restyled in place so every page inherits the
+   new system without markup changes. Glassmorphism + gradients
+   are removed (banned for modern-minimal).
    ============================================================ */
 
-/* 玻璃面板表面 */
+/* 卡片表面：干净的白底 + 细描边 + 极淡阴影（替代玻璃） */
 .glass-surface {
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.52) 100%);
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.65);
+  background: var(--card);
+  border: 1px solid var(--border);
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
-    0 8px 24px -12px rgba(15, 23, 42, 0.12),
-    0 2px 8px -4px rgba(79, 70, 229, 0.06);
+    0 1px 2px -1px oklch(0.21 0.012 277 / 0.08),
+    0 1px 3px -2px oklch(0.21 0.012 277 / 0.05);
 }
 .dark .glass-surface {
-  background: linear-gradient(135deg, rgba(33, 36, 54, 0.78), rgba(20, 22, 38, 0.55));
-  border-color: rgba(255, 255, 255, 0.08);
+  border-color: var(--border);
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.06),
-    0 12px 34px -16px rgba(0, 0, 0, 0.65);
+    0 1px 2px -1px oklch(0 0 0 / 0.4),
+    0 2px 6px -3px oklch(0 0 0 / 0.6);
 }
 
-/* 渐变描边（hover 时增强） */
+/* 悬停描边：静止时不可见，悬停浮现一道淡靛蓝边（替代渐变描边） */
 .glass-border {
   isolation: isolate;
 }
@@ -191,216 +212,38 @@
   inset: 0;
   border-radius: inherit;
   padding: 1px;
-  background: linear-gradient(135deg, rgba(34, 211, 238, 0.55), rgba(139, 92, 246, 0.5) 50%, rgba(59, 130, 246, 0.35));
+  background: var(--primary);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
-  opacity: 0.35;
-  transition: opacity 0.35s ease;
+  opacity: 0;
+  transition: opacity 0.25s var(--ease-out);
   pointer-events: none;
   z-index: 1;
 }
 .glass-border:hover::before {
-  opacity: 1;
-}
-
-/* ============================================================
-   液态玻璃 · Liquid Glass（顶部胶囊导航）
-   不依赖背景内容即可出彩：玻璃自带的“光”才是关键。
-   叠层：磨砂模糊 / SVG折射(增强) / 环境彩色辉光 / 着色 /
-         流动光带(滚动驱动) / 顶部镜面高光 / 棱镜色散彩边
-   ============================================================ */
-
-.liquid-glass-nav {
-  position: relative;
-  isolation: isolate;
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.05),
-    0 10px 30px -12px rgba(15, 23, 42, 0.28),
-    0 0 0 1px rgba(15, 23, 42, 0.04);
-  transition: box-shadow 0.5s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.liquid-glass-nav.is-scrolled {
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.07),
-    0 18px 40px -14px rgba(15, 23, 42, 0.42),
-    0 0 0 1px rgba(15, 23, 42, 0.06);
-}
-
-/* 棱镜色散彩边（玻璃折射的标志性色边，任何背景可见） */
-.liquid-glass-nav::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 1px;
-  background: linear-gradient(
-    130deg,
-    rgba(34, 211, 238, 0.85) 0%,
-    rgba(255, 255, 255, 0.95) 32%,
-    rgba(139, 92, 246, 0.85) 64%,
-    rgba(59, 130, 246, 0.6) 100%
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  opacity: 0.55;
-  transition: opacity 0.5s ease;
-  pointer-events: none;
-  z-index: 26;
-}
-.liquid-glass-nav.is-scrolled::before {
-  opacity: 0.9;
-}
-
-/* 层 A：磨砂模糊（可靠基底，绝不挂 SVG 滤镜） */
-.liquid-blur {
-  backdrop-filter: blur(20px) saturate(185%);
-  -webkit-backdrop-filter: blur(20px) saturate(185%);
-}
-
-/* 层 B：SVG 折射增强（支持的浏览器叠加液态扭曲；否则近乎透明无害） */
-.liquid-distort {
-  isolation: isolate;
-  backdrop-filter: blur(3px) saturate(150%);
-  -webkit-backdrop-filter: blur(3px) saturate(150%);
-  filter: url(#nav-glass-distortion);
-  opacity: 0.85;
-}
-
-/* 层 C：环境彩色辉光（玻璃自身反光，纯白底也清晰可见） */
-.liquid-glow {
-  background:
-    radial-gradient(130% 150% at 0% 0%, rgba(34, 211, 238, 0.22), transparent 48%),
-    radial-gradient(130% 150% at 100% 100%, rgba(139, 92, 246, 0.26), transparent 52%),
-    radial-gradient(80% 120% at 50% 120%, rgba(59, 130, 246, 0.16), transparent 60%);
-  animation: liquid-glow-drift 14s ease-in-out infinite alternate;
-}
-@keyframes liquid-glow-drift {
-  0% {
-    background-position: 0% 0%, 100% 100%, 50% 120%;
-  }
-  100% {
-    background-position: 12% 14%, 84% 86%, 54% 116%;
-  }
-}
-
-/* 层 D：玻璃着色（顶部更亮） */
-.liquid-tint {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.42) 0%,
-    rgba(241, 245, 255, 0.16) 55%,
-    rgba(255, 255, 255, 0.06) 100%
-  );
-  transition: background 0.5s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.liquid-glass-nav.is-scrolled .liquid-tint {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.56) 0%,
-    rgba(236, 242, 255, 0.28) 55%,
-    rgba(255, 255, 255, 0.12) 100%
-  );
-}
-
-/* 层 E：流动光带（滚动速度驱动，见 top-nav.tsx） */
-.liquid-sheen {
-  mix-blend-mode: screen;
-}
-
-/* 层 F：顶部镜面高光（“从上方打光”的亮线） */
-.liquid-rim {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.9) 0%,
-    rgba(255, 255, 255, 0.35) 12%,
-    rgba(255, 255, 255, 0) 42%
-  );
-}
-
-/* 暗色模式 */
-.dark .liquid-glass-nav::before {
   opacity: 0.4;
 }
-.dark .liquid-glass-nav.is-scrolled::before {
-  opacity: 0.7;
-}
-.dark .liquid-tint {
-  background: linear-gradient(
-    180deg,
-    rgba(30, 33, 50, 0.55) 0%,
-    rgba(18, 20, 34, 0.28) 100%
-  );
-}
-.dark .liquid-glass-nav.is-scrolled .liquid-tint {
-  background: linear-gradient(
-    180deg,
-    rgba(30, 33, 50, 0.68) 0%,
-    rgba(18, 20, 34, 0.4) 100%
-  );
-}
-.dark .liquid-rim {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.22) 0%,
-    rgba(255, 255, 255, 0.05) 16%,
-    rgba(255, 255, 255, 0) 42%
-  );
-}
 
-/* 极光流光背景 */
-.studio-aurora {
-  position: absolute;
-  inset: -25%;
-  background:
-    radial-gradient(38% 48% at 12% 18%, rgba(34, 211, 238, 0.22), transparent 60%),
-    radial-gradient(34% 44% at 88% 12%, rgba(139, 92, 246, 0.24), transparent 60%),
-    radial-gradient(46% 56% at 78% 88%, rgba(59, 130, 246, 0.18), transparent 62%),
-    radial-gradient(30% 38% at 22% 82%, rgba(236, 72, 153, 0.12), transparent 60%);
-  filter: blur(26px);
-  animation: aurora-drift 20s ease-in-out infinite alternate;
-  z-index: 0;
-}
-@keyframes aurora-drift {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(2.5%, -2%, 0) scale(1.08);
-  }
-  100% {
-    transform: translate3d(-2%, 1.5%, 0) scale(1.04);
-  }
-}
-
-/* 细网格叠层 */
-.studio-grid {
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(to right, rgba(15, 23, 42, 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(15, 23, 42, 0.05) 1px, transparent 1px);
-  background-size: 46px 46px;
-  -webkit-mask-image: radial-gradient(ellipse 75% 60% at 50% 32%, #000 28%, transparent 78%);
-  mask-image: radial-gradient(ellipse 75% 60% at 50% 32%, #000 28%, transparent 78%);
-}
-
-/* 渐变文字 */
+/* 标题：实色墨（移除渐变文字 — modern-minimal 禁用 gradient text） */
 .text-gradient {
-  background: linear-gradient(118deg, #0f172a 0%, #4f46e5 48%, #0891b2 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--foreground);
 }
 
-/* 闪烁/加载条 */
+/* 主操作按钮：极淡靛蓝辉光（替代夸张 CTA 光晕） */
+.glow-cta {
+  box-shadow:
+    0 1px 2px oklch(0.5 0.2 277 / 0.1),
+    0 6px 20px -8px oklch(0.5 0.2 277 / 0.3);
+}
+
+/* 加载 shimmer：靛蓝单色，克制 */
 .studio-shimmer {
   background: linear-gradient(
     90deg,
-    rgba(139, 92, 246, 0.08) 25%,
-    rgba(34, 211, 238, 0.32) 50%,
-    rgba(139, 92, 246, 0.08) 75%
+    oklch(0.5 0.2 277 / 0.06) 25%,
+    oklch(0.5 0.2 277 / 0.16) 50%,
+    oklch(0.5 0.2 277 / 0.06) 75%
   );
   background-size: 200% 100%;
   animation: studio-shimmer 1.4s linear infinite;
@@ -414,7 +257,7 @@
   }
 }
 
-/* 呼吸点 */
+/* 状态呼吸点 */
 .studio-pulse {
   animation: studio-pulse 2s ease-in-out infinite;
 }
@@ -430,22 +273,17 @@
   }
 }
 
-/* CTA 辉光 */
-.glow-cta {
-  box-shadow:
-    0 10px 34px -10px rgba(99, 102, 241, 0.5),
-    0 0 0 1px rgba(255, 255, 255, 0.6) inset;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .studio-aurora,
   .studio-shimmer,
   .studio-pulse {
     animation: none;
   }
+  .glass-border::before {
+    transition: none;
+  }
 }
 
-/* 隐藏滚动条（顶部胶囊导航移动端图标行用） */
+/* 隐藏滚动条（导航移动端图标行用） */
 @utility no-scrollbar {
   scrollbar-width: none;
 }
@@ -453,7 +291,7 @@
   display: none;
 }
 
-/* AI 输入框：淡入缩放动画（Tailwind v4 用 @theme 替代 tailwind.config.js） */
+/* AI 输入框：淡入缩放动画（Tailwind v4 用 @theme） */
 @theme {
   --animate-fade-scale: fade-scale 0.2s ease-out;
 }

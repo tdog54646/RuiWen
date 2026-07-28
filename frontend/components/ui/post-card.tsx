@@ -4,7 +4,7 @@ import { useRef, useState, useEffect } from "react"
 import type { ReactNode } from "react"
 import Link from "next/link"
 import { MoreHorizontal, Pin, Globe, Lock, Trash2, Pencil } from "lucide-react"
-import { motion } from "framer-motion"
+import { motion, useReducedMotion } from "framer-motion"
 import { useAuth } from "@/components/auth/auth-context"
 import { knowpostService } from "@/lib/api/knowpost"
 import { toast } from "sonner"
@@ -28,7 +28,7 @@ function CoverPlaceholder({ title, tag }: { title: string; tag?: string }) {
     <div
       className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden"
       style={{
-        background: `linear-gradient(135deg, hsl(${hue} 72% 62%), hsl(${(hue + 48) % 360} 68% 46%))`,
+        background: `linear-gradient(135deg, hsl(${hue} 58% 58%), hsl(${(hue + 48) % 360} 52% 44%))`,
       }}
     >
       <div
@@ -42,7 +42,7 @@ function CoverPlaceholder({ title, tag }: { title: string; tag?: string }) {
         {initial}
       </span>
       {tag && (
-        <span className="absolute bottom-2 left-2 rounded-full bg-black/20 px-2 py-0.5 text-[11px] font-medium text-white/90 backdrop-blur-sm">
+        <span className="absolute bottom-2 left-2 rounded-full bg-black/25 px-2 py-0.5 text-[11px] font-medium text-white/90 backdrop-blur-sm">
           #{tag}
         </span>
       )}
@@ -97,6 +97,7 @@ export function PostCard({
   const [localVisible, setLocalVisible] = useState(visible)
   const btnRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const reduce = useReducedMotion()
 
   useEffect(() => {
     if (!menuOpen) return
@@ -172,7 +173,7 @@ export function PostCard({
         )}
       </div>
       <div className="flex flex-1 flex-col gap-2">
-        <h3 className="line-clamp-2 min-h-[2.5rem] font-semibold leading-snug">
+        <h3 className="line-clamp-2 min-h-[2.5rem] font-semibold leading-snug text-foreground">
           {title}
         </h3>
         <p className="line-clamp-2 min-h-[2.5rem] text-sm text-muted-foreground">
@@ -183,7 +184,7 @@ export function PostCard({
             {tags.slice(0, 3).map((tag) => (
               <span
                 key={tag}
-                className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary"
+                className="rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground"
               >
                 #{tag}
               </span>
@@ -207,10 +208,10 @@ export function PostCard({
         </div>
         {localVisible && (
           <span
-            className={`ml-auto inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+            className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
               localVisible === "public"
-                ? "bg-emerald-100 text-emerald-700"
-                : "bg-slate-200 text-slate-600"
+                ? "border-emerald-200/70 bg-emerald-50 text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-500/10 dark:text-emerald-300"
+                : "border-border bg-muted text-muted-foreground"
             }`}
           >
             {localVisible === "public" ? <Globe className="size-3" /> : <Lock className="size-3" />}
@@ -224,15 +225,15 @@ export function PostCard({
 
   return (
     <motion.article
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-      whileHover={{ y: -4 }}
-      className={`glass-surface glass-border relative flex h-full flex-col gap-3 rounded-2xl p-4 ${className ?? ""}`}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+      whileHover={reduce ? undefined : { y: -2 }}
+      className={`group relative flex h-full flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-sm transition-shadow duration-200 hover:border-primary/30 hover:shadow-md ${className ?? ""}`}
     >
       {localIsTop && (
         <div className="absolute left-3 top-3 z-[2]">
-          <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 px-2 py-0.5 text-[11px] font-bold text-white shadow-sm">
+          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white shadow-sm">
             <Pin className="size-3" />
             置顶
           </span>
@@ -243,7 +244,7 @@ export function PostCard({
           <button
             ref={btnRef}
             type="button"
-            className="absolute right-3 top-3 z-[5] flex size-7 items-center justify-center rounded-full border border-white/60 bg-white/70 text-slate-500 backdrop-blur-md transition-colors hover:bg-white/90"
+            className="absolute right-3 top-3 z-[5] flex size-7 items-center justify-center rounded-full border border-border bg-card/90 text-muted-foreground backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground"
             onClick={() => setMenuOpen(!menuOpen)}
           >
             <MoreHorizontal className="size-4" />
@@ -251,7 +252,7 @@ export function PostCard({
           {menuOpen && (
             <div
               ref={menuRef}
-              className="glass-surface absolute right-3 top-11 z-10 min-w-[140px] rounded-xl border border-white/60 p-1"
+              className="absolute right-3 top-11 z-10 min-w-[140px] rounded-xl border border-border bg-popover p-1 shadow-lg"
             >
               {menuError && (
                 <div className="px-2 py-1 text-xs text-destructive">
@@ -304,7 +305,10 @@ export function PostCard({
         </>
       )}
       {to ? (
-        <Link href={to} className="flex flex-1 flex-col gap-3">
+        <Link
+          href={to}
+          className="flex flex-1 flex-col gap-3 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+        >
           {content}
         </Link>
       ) : (

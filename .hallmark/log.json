@@ -1,0 +1,12 @@
+[
+  {
+    "date": "2026-07-24",
+    "macrostructure": "Product App Shell (feed grid + reading)",
+    "theme": "custom",
+    "theme_axes": "light paper (L0.99) / geometric-sans Geist / cool-indigo accent (hue 277)",
+    "vibe": "Ink & Indigo — modern-minimal knowledge community",
+    "enrichment": "none (typography only)",
+    "nav": "N1b",
+    "brief": "Line · markdown 知识社区 + 私有 AI 知识库 — modern-minimal app-shell refactor (tokens + shared primitives + nav + post card)"
+  }
+]

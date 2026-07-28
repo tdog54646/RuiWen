@@ -10,7 +10,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <div className="relative min-h-dvh">
         <AuroraBackground className="fixed inset-0" />
         <TopNav />
-        <main className="relative mx-auto w-full max-w-[1120px] px-4 pb-12 pt-24 md:pt-28">
+        <main className="relative mx-auto w-full max-w-[1400px] px-4 pb-12 pt-24 sm:px-6 md:pt-28">
           {children}
         </main>
       </div>
