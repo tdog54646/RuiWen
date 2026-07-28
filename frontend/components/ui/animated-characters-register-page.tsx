@@ -149,7 +149,7 @@ function RegisterPage({ onRegisterSuccess }: RegisterPageProps) {
   if (configState === "loading") {
     return (
       <AuthShell>
-        <div className="flex h-40 items-center justify-center text-sm text-slate-400">
+        <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">
           加载中...
         </div>
       </AuthShell>
@@ -162,14 +162,14 @@ function RegisterPage({ onRegisterSuccess }: RegisterPageProps) {
       <AuthShell>
         <div className="mb-8 flex flex-col items-center text-center">
           <LineLogo className="w-44" priority />
-          <h1 className="text-gradient mt-3 text-2xl font-bold tracking-tight">加入 Line</h1>
+          <h1 className="mt-3 text-2xl font-bold tracking-tight text-foreground">加入 Line</h1>
         </div>
         <MessageBanner tone="error" show>
           注册功能暂未开放，请联系管理员。
         </MessageBanner>
-        <div className="mt-8 text-center text-sm text-slate-500">
+        <div className="mt-8 text-center text-sm text-muted-foreground">
           已有账号？{" "}
-          <Link href="/login" className="font-medium text-violet-600 hover:text-violet-700">
+          <Link href="/login" className="font-medium text-primary hover:text-primary/80">
             返回登录
           </Link>
         </div>
@@ -187,15 +187,15 @@ function RegisterPage({ onRegisterSuccess }: RegisterPageProps) {
     <AuthShell>
       <div className="mb-8 flex flex-col items-center text-center">
         <LineLogo className="w-44" priority />
-        <h1 className="text-gradient mt-3 text-2xl font-bold tracking-tight">加入 Line</h1>
-        <p className="mt-1.5 text-sm text-slate-500">
+        <h1 className="mt-3 text-2xl font-bold tracking-tight text-foreground">加入 Line</h1>
+        <p className="mt-1.5 text-sm text-muted-foreground">
           {isEmailMode ? "使用邮箱与密码完成注册" : "使用手机号与验证码完成注册"}
         </p>
       </div>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="identifier" className="text-xs text-slate-500">
+          <Label htmlFor="identifier" className="text-xs text-muted-foreground">
             {isEmailMode ? "邮箱" : "手机号"}
           </Label>
           <Input
@@ -213,7 +213,7 @@ function RegisterPage({ onRegisterSuccess }: RegisterPageProps) {
         {/* 手机号模式：验证码 */}
         {!isEmailMode && (
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="code" className="text-xs text-slate-500">
+            <Label htmlFor="code" className="text-xs text-muted-foreground">
               验证码
             </Label>
             <div className="flex gap-2">
@@ -229,14 +229,14 @@ function RegisterPage({ onRegisterSuccess }: RegisterPageProps) {
               <Button
                 type="button"
                 variant="outline"
-                className="h-12 shrink-0 border-white/60 bg-white/60 backdrop-blur-md"
+                className="h-12 shrink-0 border-border bg-muted"
                 disabled={sendingCode || countdown > 0}
                 onClick={handleSendCode}
               >
                 {countdown > 0 ? `${countdown}s` : "获取验证码"}
               </Button>
             </div>
-            <p className="text-xs text-slate-400">验证码用于验证账号所有权，有效期有限。</p>
+            <p className="text-xs text-muted-foreground">验证码用于验证账号所有权，有效期有限。</p>
           </div>
         )}
 
@@ -244,7 +244,7 @@ function RegisterPage({ onRegisterSuccess }: RegisterPageProps) {
         {isEmailMode && (
           <>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="password" className="text-xs text-slate-500">
+              <Label htmlFor="password" className="text-xs text-muted-foreground">
                 登录密码
               </Label>
               <div className="relative">
@@ -261,7 +261,7 @@ function RegisterPage({ onRegisterSuccess }: RegisterPageProps) {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition-colors hover:text-slate-600"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
                 >
                   {showPassword ? <EyeOff className="size-5" /> : <Eye className="size-5" />}
                 </button>
@@ -269,7 +269,7 @@ function RegisterPage({ onRegisterSuccess }: RegisterPageProps) {
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="confirmPassword" className="text-xs text-slate-500">
+              <Label htmlFor="confirmPassword" className="text-xs text-muted-foreground">
                 再次输入密码
               </Label>
               <Input
@@ -294,14 +294,14 @@ function RegisterPage({ onRegisterSuccess }: RegisterPageProps) {
           />
           <Label
             htmlFor="agreeTerms"
-            className="cursor-pointer pt-0.5 text-sm font-normal leading-relaxed text-slate-600"
+            className="cursor-pointer pt-0.5 text-sm font-normal leading-relaxed text-muted-foreground"
           >
             我已阅读并同意
-            <a href="#" className="text-violet-600" onClick={(e) => e.preventDefault()}>
+            <a href="#" className="text-primary" onClick={(e) => e.preventDefault()}>
               《用户协议》
             </a>
             和
-            <a href="#" className="text-violet-600" onClick={(e) => e.preventDefault()}>
+            <a href="#" className="text-primary" onClick={(e) => e.preventDefault()}>
               《隐私政策》
             </a>
           </Label>
@@ -320,15 +320,15 @@ function RegisterPage({ onRegisterSuccess }: RegisterPageProps) {
           type="submit"
           size="lg"
           disabled={submitDisabled}
-          className="h-12 w-full bg-gradient-to-r from-cyan-500 to-violet-600 text-base font-medium text-white shadow-lg shadow-violet-500/25"
+          className="h-12 w-full text-base font-medium"
         >
           {isLoading ? "注册中..." : "立即注册"}
         </Button>
       </form>
 
-      <div className="mt-8 text-center text-sm text-slate-500">
+      <div className="mt-8 text-center text-sm text-muted-foreground">
         已有账号？{" "}
-        <Link href="/login" className="font-medium text-violet-600 hover:text-violet-700">
+        <Link href="/login" className="font-medium text-primary hover:text-primary/80">
           返回登录
         </Link>
       </div>

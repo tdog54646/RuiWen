@@ -104,17 +104,17 @@ function ResetPasswordPage({ onResetSuccess }: ResetPasswordPageProps) {
     <AuthShell>
       <div className="mb-8 flex flex-col items-center text-center">
         <LineLogo className="w-44" priority />
-        <h1 className="text-gradient mt-3 text-2xl font-bold tracking-tight">
+        <h1 className="mt-3 text-2xl font-bold tracking-tight text-foreground">
           重置密码
         </h1>
-        <p className="mt-1.5 text-sm text-slate-500">
+        <p className="mt-1.5 text-sm text-muted-foreground">
           输入邮箱/手机号与验证码重置你的密码
         </p>
       </div>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="identifier" className="text-xs text-slate-500">
+          <Label htmlFor="identifier" className="text-xs text-muted-foreground">
             邮箱 / 手机号
           </Label>
           <Input
@@ -130,7 +130,7 @@ function ResetPasswordPage({ onResetSuccess }: ResetPasswordPageProps) {
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="code" className="text-xs text-slate-500">
+          <Label htmlFor="code" className="text-xs text-muted-foreground">
             验证码
           </Label>
           <div className="flex gap-2">
@@ -146,18 +146,18 @@ function ResetPasswordPage({ onResetSuccess }: ResetPasswordPageProps) {
             <Button
               type="button"
               variant="outline"
-              className="h-12 shrink-0 border-white/60 bg-white/60 backdrop-blur-md"
+              className="h-12 shrink-0 border-border bg-muted"
               disabled={sendingCode || countdown > 0}
               onClick={handleSendCode}
             >
               {countdown > 0 ? `${countdown}s` : "获取验证码"}
             </Button>
           </div>
-          <p className="text-xs text-slate-400">验证码用于校验身份，有效期有限。</p>
+          <p className="text-xs text-muted-foreground">验证码用于校验身份，有效期有限。</p>
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="newPassword" className="text-xs text-slate-500">
+          <Label htmlFor="newPassword" className="text-xs text-muted-foreground">
             新密码
           </Label>
           <div className="relative">
@@ -174,7 +174,7 @@ function ResetPasswordPage({ onResetSuccess }: ResetPasswordPageProps) {
             <button
               type="button"
               onClick={() => setShowPassword(!showPassword)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition-colors hover:text-slate-600"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
             >
               {showPassword ? (
                 <EyeOff className="size-5" />
@@ -186,7 +186,7 @@ function ResetPasswordPage({ onResetSuccess }: ResetPasswordPageProps) {
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="confirmPassword" className="text-xs text-slate-500">
+          <Label htmlFor="confirmPassword" className="text-xs text-muted-foreground">
             再次输入密码
           </Label>
           <Input
@@ -216,23 +216,23 @@ function ResetPasswordPage({ onResetSuccess }: ResetPasswordPageProps) {
           disabled={
             isLoading || !identifier || !code || !newPassword || !confirmPassword
           }
-          className="h-12 w-full bg-gradient-to-r from-cyan-500 to-violet-600 text-base font-medium text-white shadow-lg shadow-violet-500/25"
+          className="h-12 w-full text-base font-medium"
         >
           {isLoading ? "重置中..." : "重置密码"}
         </Button>
       </form>
 
-      <div className="mt-8 text-center text-sm text-slate-500">
+      <div className="mt-8 text-center text-sm text-muted-foreground">
         想起密码了？{" "}
         <Link
           href="/login"
-          className="font-medium text-violet-600 hover:text-violet-700"
+          className="font-medium text-primary hover:text-primary/80"
         >
           返回登录
         </Link>
       </div>
 
-      <div className="mt-6 flex items-center justify-center gap-1.5 text-center text-xs text-slate-400">
+      <div className="mt-6 flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
         <LineLogo variant="mark" className="size-4" />
         Line · 知识分享平台
       </div>
