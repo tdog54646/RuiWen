@@ -66,11 +66,6 @@ export default function UserProfilePage() {
     void reload()
   }, [authLoading, reload])
 
-  const pageTitle = isOwnProfile ? "我的主页" : "用户主页"
-  const pageSubtitle = isOwnProfile
-    ? "这是你公开主页的展示效果"
-    : "查看对方公开资料与已发布知文"
-
   const headerAction = useMemo(() => {
     if (!Number.isInteger(userId) || userId <= 0) return null
     if (isOwnProfile) {
@@ -87,8 +82,6 @@ export default function UserProfilePage() {
 
   return (
     <UserProfilePanel
-      pageTitle={pageTitle}
-      pageSubtitle={pageSubtitle}
       profile={profile}
       headerAction={headerAction}
       postsTitle={isOwnProfile ? "我的知文" : "Ta 的知文"}

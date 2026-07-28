@@ -362,18 +362,6 @@ function CreatePageContent() {
   return (
     <StudioShell>
       {/* Hero */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.3, ease: "easeOut" }}
-        className="flex flex-col gap-1"
-      >
-        <h1 className="text-3xl font-bold tracking-tight text-foreground md:text-4xl">
-          {pageTitle}
-        </h1>
-        <p className="text-sm text-muted-foreground">{pageSubtitle}</p>
-      </motion.div>
-
       {/* Bento grid */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* 标题 */}

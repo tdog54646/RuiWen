@@ -10,7 +10,6 @@ import { Label } from "@/components/ui/label"
 import {
   GlassCard,
   MessageBanner,
-  PageHeader,
   SectionLabel,
   StudioShell,
   glassInputClass,
@@ -136,11 +135,6 @@ export default function EditProfilePage() {
 
   return (
     <StudioShell>
-      <PageHeader
-        title="编辑个人资料"
-        subtitle="完善信息，帮助同学们更快认识你"
-      />
-
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* 头像 */}

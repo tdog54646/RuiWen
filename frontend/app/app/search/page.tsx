@@ -7,7 +7,6 @@ import { LikeFavBar } from "@/components/ui/like-fav-bar"
 import {
   EmptyState,
   GlassCard,
-  PageHeader,
   StudioShell,
 } from "@/components/ui/studio"
 import { searchService } from "@/lib/api/search"
@@ -74,11 +73,6 @@ export default function SearchPage() {
 
   return (
     <StudioShell>
-      <PageHeader
-        title="搜索你想学习的知识"
-        subtitle="从提示词或你的历史记录开始探索，连接灵感与成长"
-      />
-
       <GlassCard delay={0.05} disableHover>
         <SearchBar
           placeholder="搜索你想学习的知识..."

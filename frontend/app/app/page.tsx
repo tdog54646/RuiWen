@@ -6,7 +6,6 @@ import { LikeFavBar } from "@/components/ui/like-fav-bar"
 import {
   EmptyState,
   MessageBanner,
-  PageHeader,
   StudioShell,
 } from "@/components/ui/studio"
 import { knowpostService } from "@/lib/api/knowpost"
@@ -96,8 +95,6 @@ export default function HomePage() {
 
   return (
     <StudioShell>
-      <PageHeader title="Line" subtitle="发现同学们 freshly 分享的知识与灵感" />
-
       <MessageBanner tone="error" show={!!error}>
         {error}
       </MessageBanner>

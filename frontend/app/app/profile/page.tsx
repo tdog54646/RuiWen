@@ -34,8 +34,6 @@ export default function ProfilePage() {
 
   return (
     <UserProfilePanel
-      pageTitle="我的主页"
-      pageSubtitle="完善个人信息，积累你的知识资产"
       profile={user}
       headerAction={(
         <Link href="/app/profile/edit">

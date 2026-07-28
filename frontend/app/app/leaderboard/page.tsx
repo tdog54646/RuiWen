@@ -9,7 +9,6 @@ import {
   EmptyState,
   GlassCard,
   MessageBanner,
-  PageHeader,
   SectionLabel,
   StudioShell,
 } from "@/components/ui/studio"
@@ -116,8 +115,6 @@ export default function LeaderboardPage() {
 
   return (
     <StudioShell>
-      <PageHeader title="排行榜" subtitle={`Top 20 · ${date}`} />
-
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Top 20 榜单 */}
         <GlassCard

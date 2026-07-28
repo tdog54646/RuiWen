@@ -9,7 +9,6 @@ import {
   EmptyState,
   GlassCard,
   MessageBanner,
-  PageHeader,
   StudioShell,
 } from "@/components/ui/studio"
 import type { FeedItem } from "@/lib/types/knowpost"
@@ -37,8 +36,6 @@ type UserProfileSummary = {
 }
 
 type UserProfilePanelProps = {
-  pageTitle: string
-  pageSubtitle: string
   profile: UserProfileSummary | null
   headerAction?: ReactNode
   postsTitle?: string
@@ -55,8 +52,6 @@ type UserProfilePanelProps = {
 }
 
 export function UserProfilePanel({
-  pageTitle,
-  pageSubtitle,
   profile,
   headerAction,
   postsTitle = "知文列表",
@@ -72,12 +67,6 @@ export function UserProfilePanel({
 
   return (
     <StudioShell>
-      <PageHeader
-        title={pageTitle}
-        subtitle={pageSubtitle}
-        chips={headerAction}
-      />
-
       <GlassCard delay={0.05} contentClassName="flex flex-col gap-5">
         <div className="flex flex-col items-center gap-4 text-center sm:flex-row sm:items-center sm:gap-6 sm:text-left">
           <UserAvatar
@@ -85,7 +74,7 @@ export function UserProfilePanel({
             nickname={displayName}
             className="size-28 rounded-full ring-2 ring-border sm:size-32"
           />
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-1 flex-col gap-1.5">
             <span className="text-2xl font-bold text-foreground">{displayName}</span>
             <div className="flex flex-wrap justify-center gap-2 text-sm sm:justify-start">
               {tags.length > 0
@@ -100,6 +89,7 @@ export function UserProfilePanel({
                 : <span className="text-xs text-muted-foreground">未设置标签</span>}
             </div>
           </div>
+          {headerAction && <div className="shrink-0">{headerAction}</div>}
         </div>
 
         <p className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
