@@ -8,14 +8,12 @@ import {
   EmptyState,
   GlassCard,
   PageHeader,
-  StatusChip,
   StudioShell,
 } from "@/components/ui/studio"
 import { searchService } from "@/lib/api/search"
 import { useAuth } from "@/components/auth/auth-context"
 import type { FeedItem } from "@/lib/types/knowpost"
 import { Button } from "@/components/ui/button"
-import { Search } from "lucide-react"
 
 function parseTags(tagJson?: string): string[] {
   if (!tagJson) return []
@@ -77,11 +75,6 @@ export default function SearchPage() {
   return (
     <StudioShell>
       <PageHeader
-        badge={
-          <StatusChip icon={Search} tone="cyan">
-            知识检索
-          </StatusChip>
-        }
         title="搜索你想学习的知识"
         subtitle="从提示词或你的历史记录开始探索，连接灵感与成长"
       />
@@ -117,14 +110,16 @@ export default function SearchPage() {
       </GlassCard>
 
       {showLoginHint && !user && (
-        <div className="rounded-xl border border-amber-200/60 bg-amber-50/70 px-4 py-2.5 text-sm text-amber-700 backdrop-blur-md">
+        <div className="rounded-xl border border-amber-200/70 bg-amber-50 px-4 py-2.5 text-sm text-amber-700">
           当前为未登录状态，登录后可获得更完整的推荐与学习记录。
         </div>
       )}
 
       <div className="flex items-baseline justify-between">
-        <h2 className="text-lg font-semibold text-slate-800">搜索结果</h2>
-        <span className="text-xs text-slate-400">
+        <h2 className="text-lg font-bold tracking-tight text-foreground">
+          搜索结果
+        </h2>
+        <span className="text-xs text-muted-foreground">
           {loading
             ? "加载中…"
             : items.length
@@ -177,7 +172,7 @@ export default function SearchPage() {
             onClick={loadMore}
             disabled={loading}
             variant="outline"
-            className="border-white/60 bg-white/60 backdrop-blur-md"
+            className="border-border bg-card"
           >
             {loading ? "加载中…" : "加载更多"}
           </Button>
