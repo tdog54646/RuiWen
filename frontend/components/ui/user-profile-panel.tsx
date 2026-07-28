@@ -80,31 +80,29 @@ export function UserProfilePanel({
 
       <GlassCard delay={0.05} contentClassName="flex flex-col gap-5">
         <div className="flex flex-col items-center gap-4 text-center sm:flex-row sm:items-center sm:gap-6 sm:text-left">
-          <div className="rounded-full bg-gradient-to-br from-cyan-400/50 via-violet-500/40 to-blue-500/50 p-[3px] shadow-lg shadow-violet-500/20">
-            <UserAvatar
-              src={profile?.avatar || undefined}
-              nickname={displayName}
-              className="size-32 rounded-full ring-2 ring-white"
-            />
-          </div>
+          <UserAvatar
+            src={profile?.avatar || undefined}
+            nickname={displayName}
+            className="size-28 rounded-full ring-2 ring-border sm:size-32"
+          />
           <div className="flex flex-col gap-1.5">
-            <span className="text-2xl font-bold text-slate-900">{displayName}</span>
-            <div className="flex flex-wrap justify-center gap-2 text-sm text-slate-500 sm:justify-start">
+            <span className="text-2xl font-bold text-foreground">{displayName}</span>
+            <div className="flex flex-wrap justify-center gap-2 text-sm sm:justify-start">
               {tags.length > 0
                 ? tags.map((tag) => (
                     <span
                       key={tag}
-                      className="rounded-full bg-violet-100/70 px-2 py-0.5 text-xs font-medium text-violet-700"
+                      className="rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground"
                     >
                       #{tag}
                     </span>
                   ))
-                : <span className="text-xs">未设置标签</span>}
+                : <span className="text-xs text-muted-foreground">未设置标签</span>}
             </div>
           </div>
         </div>
 
-        <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-600">
+        <p className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
           {profile?.bio ?? "暂无简介"}
         </p>
 
@@ -113,9 +111,9 @@ export function UserProfilePanel({
 
       <div className="flex flex-col gap-3">
         <div className="flex items-baseline justify-between">
-          <h2 className="text-lg font-semibold text-slate-800">{postsTitle}</h2>
+          <h2 className="text-lg font-semibold text-foreground">{postsTitle}</h2>
           {!loading && items.length > 0 && (
-            <span className="text-xs text-slate-400">共 {items.length} 篇</span>
+            <span className="text-xs text-muted-foreground">共 {items.length} 篇</span>
           )}
         </div>
 

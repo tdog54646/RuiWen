@@ -12,7 +12,6 @@ import {
   MessageBanner,
   PageHeader,
   SectionLabel,
-  StatusChip,
   StudioShell,
   glassInputClass,
 } from "@/components/ui/studio"
@@ -140,15 +139,6 @@ export default function EditProfilePage() {
       <PageHeader
         title="编辑个人资料"
         subtitle="完善信息，帮助同学们更快认识你"
-        badge={
-          isSaving ? (
-            <StatusChip icon={Loader2} tone="violet">
-              保存中
-            </StatusChip>
-          ) : (
-            <StatusChip tone="cyan">资料设置</StatusChip>
-          )
-        }
       />
 
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
