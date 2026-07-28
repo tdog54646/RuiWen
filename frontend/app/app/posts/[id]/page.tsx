@@ -10,22 +10,22 @@ import { MarkdownRenderer } from "@/components/ui/markdown-renderer"
 import { UserAvatar } from "@/components/ui/user-avatar"
 import { Button } from "@/components/ui/button"
 import {
-  GlassCard,
   MessageBanner,
-  PageHeader,
   SectionLabel,
-  StatusChip,
   StudioShell,
 } from "@/components/ui/studio"
 import { useAuth } from "@/components/auth/auth-context"
 import { knowpostService, withCacheBuster } from "@/lib/api/knowpost"
 import type { KnowpostDetailResponse } from "@/lib/types/knowpost"
+import { cn } from "@/lib/utils"
 import {
   X,
   ChevronLeft,
   ChevronRight,
   Loader2,
   FileDown,
+  Globe,
+  Lock,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -93,80 +93,140 @@ export default function PostDetailPage() {
     [],
   )
 
+  const publishDate = detail?.publishTime
+    ? new Date(
+        Number(detail.publishTime) > 1e15
+          ? Number(detail.publishTime) / 1000
+          : Number(detail.publishTime),
+      ).toLocaleDateString("zh-CN")
+    : null
+
   return (
-    <StudioShell>
-      <PageHeader
-        title={detail?.title ?? "加载中..."}
-        subtitle={
-          detail?.publishTime
-            ? `发布于 ${new Date(
-                Number(detail.publishTime) > 1e15
-                  ? Number(detail.publishTime) / 1000
-                  : Number(detail.publishTime),
-              ).toLocaleDateString("zh-CN")}`
-            : undefined
-        }
-        badge={
+    <StudioShell className="mx-auto max-w-3xl">
+      <MessageBanner tone="error" show={!!error}>
+        {error}
+      </MessageBanner>
+
+      {/* 文章头部 */}
+      <header className="flex flex-col gap-4">
+        {(uniqueTags.length > 0 || detail) && (
           <div className="flex flex-wrap items-center gap-1.5">
             {uniqueTags.map((tag) => (
               <span
                 key={tag}
-                className="rounded-full bg-violet-100/70 px-2 py-0.5 text-[11px] font-medium text-violet-700"
+                className="rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-accent-foreground"
               >
                 #{tag}
               </span>
             ))}
             {detail && (
-              <StatusChip tone={detail.visible === "public" ? "emerald" : "default"}>
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                  detail.visible === "public"
+                    ? "border-emerald-200/70 bg-emerald-50 text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-500/10 dark:text-emerald-300"
+                    : "border-border bg-muted text-muted-foreground",
+                )}
+              >
+                {detail.visible === "public" ? (
+                  <Globe className="size-3" />
+                ) : (
+                  <Lock className="size-3" />
+                )}
                 {detail.visible === "public" ? "公开" : "私密"}
-              </StatusChip>
+              </span>
             )}
           </div>
-        }
-      />
+        )}
 
-      <MessageBanner tone="error" show={!!error}>
-        {error}
-      </MessageBanner>
+        <h1 className="min-w-0 break-words text-3xl font-bold tracking-tight text-foreground md:text-4xl">
+          {detail?.title ?? "加载中..."}
+        </h1>
 
-      {/* 作者 + 互动 */}
-      <GlassCard delay={0.05} contentClassName="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          {detail?.authorId ? (
-            <Link
-              href={`/app/profile/${detail.authorId}`}
-              className="flex items-center gap-3 transition-opacity hover:opacity-80"
-            >
-              {detail.authorAvatar ? (
-                <UserAvatar
-                  src={detail.authorAvatar}
-                  nickname={detail.authorNickname}
-                  className="size-10 ring-2 ring-white/60"
-                />
-              ) : null}
-              <span className="font-semibold text-slate-800">
-                {detail.authorNickname}
-              </span>
-            </Link>
-          ) : (
-            <div className="flex items-center gap-3">
-              {detail?.authorAvatar ? (
-                <UserAvatar
-                  src={detail.authorAvatar}
-                  nickname={detail.authorNickname}
-                  className="size-10 ring-2 ring-white/60"
-                />
-              ) : null}
-              <span className="font-semibold text-slate-800">
-                {detail?.authorNickname}
-              </span>
-            </div>
-          )}
-          {detail?.authorId && !isSelf && (
-            <FollowButton targetUserId={detail.authorId} />
+        {/* 作者 + 日期 */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            {(detail?.authorAvatar || detail?.authorNickname) &&
+              (detail?.authorId ? (
+                <Link
+                  href={`/app/profile/${detail.authorId}`}
+                  className="flex items-center gap-2.5 rounded-full outline-none transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                >
+                  <UserAvatar
+                    src={detail.authorAvatar}
+                    nickname={detail.authorNickname}
+                    className="size-9 ring-1 ring-border"
+                  />
+                  <span className="text-sm font-semibold text-foreground">
+                    {detail.authorNickname}
+                  </span>
+                </Link>
+              ) : (
+                <div className="flex items-center gap-2.5">
+                  <UserAvatar
+                    src={detail.authorAvatar}
+                    nickname={detail.authorNickname}
+                    className="size-9 ring-1 ring-border"
+                  />
+                  <span className="text-sm font-semibold text-foreground">
+                    {detail.authorNickname}
+                  </span>
+                </div>
+              ))}
+            {detail?.authorId && !isSelf && (
+              <FollowButton targetUserId={detail.authorId} />
+            )}
+          </div>
+          {publishDate && (
+            <span className="text-sm text-muted-foreground">
+              发布于 {publishDate}
+            </span>
           )}
         </div>
-        {detail && (
+      </header>
+
+      {/* 正文：直接在纸面上阅读，不套卡片 */}
+      <div className="relative">
+        {contentText ? (
+          <MarkdownRenderer content={contentText} />
+        ) : (
+          <span className="text-sm text-muted-foreground">暂无内容</span>
+        )}
+        <MessageBanner tone="error" show={!!contentError}>
+          {contentError}
+        </MessageBanner>
+      </div>
+
+      {/* 图片画廊 */}
+      {detail?.images?.length ? (
+        <section className="flex flex-col gap-3">
+          <SectionLabel>图片</SectionLabel>
+          <div className="flex gap-3 overflow-x-auto pb-2">
+            {detail.images.map((src, idx) => (
+              <motion.button
+                key={idx}
+                type="button"
+                whileHover={{ y: -2 }}
+                className="aspect-[3/4] w-40 shrink-0 cursor-pointer overflow-hidden rounded-xl ring-1 ring-border"
+                onClick={() => {
+                  setPreviewIndex(idx)
+                  setPreviewOpen(true)
+                }}
+              >
+                <img
+                  className="size-full object-cover"
+                  src={src}
+                  alt={detail.title}
+                />
+              </motion.button>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {/* 互动底栏 */}
+      {detail && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
           <LikeFavBar
             entityId={detail.id}
             initialCounts={{
@@ -178,45 +238,12 @@ export default function PostDetailPage() {
               faved: detail.faved,
             }}
           />
-        )}
-      </GlassCard>
-
-      {/* 图片画廊 */}
-      {detail?.images?.length ? (
-        <GlassCard delay={0.1} disableHover>
-          <SectionLabel>图片</SectionLabel>
-          <div className="mt-3 flex gap-3 overflow-x-auto pb-2">
-            {detail.images.map((src, idx) => (
-              <motion.div
-                key={idx}
-                whileHover={{ y: -3 }}
-                className="aspect-[3/4] w-40 shrink-0 cursor-pointer overflow-hidden rounded-xl ring-1 ring-black/5"
-                onClick={() => {
-                  setPreviewIndex(idx)
-                  setPreviewOpen(true)
-                }}
-              >
-                <img
-                  className="size-full object-cover"
-                  src={src}
-                  alt={detail.title}
-                />
-              </motion.div>
-            ))}
-          </div>
-        </GlassCard>
-      ) : null}
-
-      {/* 正文 */}
-      <GlassCard delay={0.15} disableHover>
-        <div className="flex items-center justify-between gap-3">
-          <SectionLabel>内容正文</SectionLabel>
           <Button
             size="sm"
             variant="outline"
             onClick={handleExportPdf}
-            disabled={exporting || !detail}
-            className="gap-1.5 border-white/60 bg-white/60 backdrop-blur-md"
+            disabled={exporting}
+            className="gap-1.5"
           >
             {exporting ? (
               <Loader2 className="size-3.5 animate-spin" />
@@ -226,17 +253,7 @@ export default function PostDetailPage() {
             {exporting ? "导出中…" : "导出 PDF"}
           </Button>
         </div>
-        <div className="mt-3">
-          {contentText ? (
-            <MarkdownRenderer content={contentText} />
-          ) : (
-            <span className="text-sm text-slate-400">暂无内容</span>
-          )}
-          <MessageBanner tone="error" show={!!contentError}>
-            {contentError}
-          </MessageBanner>
-        </div>
-      </GlassCard>
+      )}
 
       {/* 图片预览灯箱 */}
       <AnimatePresence>
@@ -245,7 +262,7 @@ export default function PostDetailPage() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm"
             onClick={() => setPreviewOpen(false)}
           >
             <div
@@ -254,15 +271,16 @@ export default function PostDetailPage() {
             >
               <motion.img
                 key={previewIndex}
-                initial={{ scale: 0.94, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                transition={{ type: "spring", stiffness: 300, damping: 26 }}
-                className="max-h-[80vh] rounded-2xl object-contain shadow-2xl"
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ duration: 0.2, ease: "easeOut" }}
+                className="max-h-[80vh] rounded-xl object-contain shadow-2xl"
                 src={detail.images[previewIndex]}
                 alt={detail.title}
               />
               <button
-                className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full border border-white/60 bg-white/80 p-2 shadow-md backdrop-blur-md transition-colors hover:bg-white"
+                aria-label="上一张"
+                className="absolute left-2 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-background/90 text-muted-foreground backdrop-blur transition-colors hover:bg-background hover:text-foreground"
                 onClick={() =>
                   setPreviewIndex(
                     (i) =>
@@ -273,7 +291,8 @@ export default function PostDetailPage() {
                 <ChevronLeft className="size-5" />
               </button>
               <button
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full border border-white/60 bg-white/80 p-2 shadow-md backdrop-blur-md transition-colors hover:bg-white"
+                aria-label="下一张"
+                className="absolute right-2 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-background/90 text-muted-foreground backdrop-blur transition-colors hover:bg-background hover:text-foreground"
                 onClick={() =>
                   setPreviewIndex((i) => (i + 1) % detail.images.length)
                 }
@@ -281,7 +300,8 @@ export default function PostDetailPage() {
                 <ChevronRight className="size-5" />
               </button>
               <button
-                className="absolute right-2 top-2 rounded-full border border-white/60 bg-white/80 p-1.5 shadow-md backdrop-blur-md transition-colors hover:bg-white"
+                aria-label="关闭"
+                className="absolute right-2 top-2 flex size-8 items-center justify-center rounded-full border border-border bg-background/90 text-muted-foreground backdrop-blur transition-colors hover:bg-background hover:text-foreground"
                 onClick={() => setPreviewOpen(false)}
               >
                 <X className="size-4" />
