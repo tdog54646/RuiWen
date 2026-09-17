@@ -139,6 +139,42 @@ func TestSearchValidationRejectsOversizedAndLegacyCursor(t *testing.T) {
 	}
 }
 
+func TestSearchErrorsExposeMessageToExistingFrontend(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		target string
+		bearer string
+		err    error
+		status int
+	}{
+		{name: "authentication", target: "/api/search?q=go", status: http.StatusUnauthorized},
+		{name: "invalid size", target: "/api/search?q=go&size=51", bearer: "Bearer token", status: http.StatusBadRequest},
+		{name: "legacy cursor", target: "/api/search?q=go&after=MTIuNSwyMDI2LTA5LTE3VDA5OjMwOjAwWiw0LDksMTIz", bearer: "Bearer token", status: http.StatusBadRequest},
+		{name: "search unavailable", target: "/api/search?q=go", bearer: "Bearer token", err: errors.New("private database detail"), status: http.StatusServiceUnavailable},
+		{name: "invalid suggestion", target: "/api/search/suggest?prefix=", bearer: "Bearer token", status: http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := NewServer(&fakeSearch{err: tc.err}, &fakeLegacy{}, fakePinger{}, http.NotFoundHandler())
+			req := httptest.NewRequest(http.MethodGet, tc.target, nil)
+			req.Header.Set("Authorization", tc.bearer)
+			res := httptest.NewRecorder()
+			server.ServeHTTP(res, req)
+			if res.Code != tc.status {
+				t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
+			}
+			var body struct {
+				Message string `json:"message"`
+			}
+			if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Message == "" || body.Message == "private database detail" {
+				t.Fatalf("expected a frontend-readable public message, got %s", res.Body.String())
+			}
+		})
+	}
+}
+
 func TestSuggestCapsSizeAndReturnsArray(t *testing.T) {
 	engine := &fakeSearch{suggestions: []string{"golang"}}
 	server := NewServer(engine, &fakeLegacy{}, fakePinger{}, http.NotFoundHandler())

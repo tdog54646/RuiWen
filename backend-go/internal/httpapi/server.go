@@ -149,7 +149,7 @@ func authenticateRequest(w http.ResponseWriter, r *http.Request, gateway LegacyG
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]string{"error": message})
+	writeJSON(w, status, map[string]string{"message": message})
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

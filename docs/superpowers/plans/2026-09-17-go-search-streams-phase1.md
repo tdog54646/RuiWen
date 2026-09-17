@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- 保留已有未提交修改，不纳入本阶段提交。工作路径 `.worktrees/go-search-streams`，功能分支 `feature/go-search-streams`。
+- 原有未提交修改最初隔离保留；用户后续确认是旧 demo 并要求删除，已按原始清单清理。工作路径 `.worktrees/go-search-streams`，实施分支 `feature/go-search-streams`；完成后快进集成到原功能分支 `feature/go-rag-architecture`。
 - 不删除、重置或迁移真实 MySQL/Redis/OSS 数据；删除的是代码/部署中的 ES 依赖及随仓库分发的插件，已有运行数据卷保留。
 - 阶段完成后默认部署必须仍提供现有 UI/API，不能用占位返回值代替旧功能。
 - 认证、计数、SSE 事件、WS 由旧服务兼容；搜索的权限检查必须直接来自 MySQL 当前状态。

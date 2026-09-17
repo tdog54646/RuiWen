@@ -7,7 +7,7 @@ Additional integration fix: existing QaConfig unconditionally created NewTopic, 
 Checks already run:
 - Dev and runtime Compose parse in redis and kafka modes. Programmatic assertions confirm ES absent, Kafka absent in default/present in optional profile, Go forwards to legacy-backend, event Redis separate, healthcheck uses Go readiness.
 - Additive migration executed twice on isolated MySQL 8.4 successfully.
-- Go Docker image built successfully before review fixes; final build will be rerun for changed Go sources.
+- Go Docker image builds passed, including the final rebuild after the shutdown fix.
 - bash -n release packaging script, Python AST parse of hook, git diff --check passed.
 - Real Java/Go startup exposed and fixed KafkaAdmin issue; authenticated MySQL search, suggestions, public filtering and literal wildcard passed. Counter flow exposed an existing raw-byte pipeline deserialization bug, fixed by Task1 with real Redis regression.
 
@@ -19,7 +19,7 @@ Operational limit chosen after ordering review: Streams uses fail-closed single 
 
 Fixed two release-hook findings: persistent IMAGE_TAG now follows the signed uploaded tag on successful deployment (explicit Compose child environment prevents inherited IMAGE_TAG override); failed deployment restores the prior env, while preserving private values/mode. Packaged hook Compose fallback now includes legacy-backend. Regression uses actual temporary tar extraction with a stub Docker boundary, runs two consecutive tags and verifies chosen/persisted tags, secret preservation and failure rollback. RED reproduced all findings; GREEN: 2 Python tests passed. Effective hook Compose configuration independently confirms legacy-backend in the default. These tests do not run a real release deployment or destructive Docker image pruning.
 
-User explicitly identified pre-existing dirty auth/frontend changes as an old demo and instructed deletion. Parent verified their patch hash, then restored exactly those 20 tracked paths and deleted only the 3 copied untracked demo files. Final tests must run again without that demo baseline.
+User explicitly identified pre-existing dirty auth/frontend changes as an old demo and instructed deletion. Parent verified their patch hash, then restored exactly those 20 tracked paths and deleted only the 3 copied untracked demo files. The final tests below ran without that demo baseline.
 
 ## Final verification — 2026-09-17
 
@@ -34,3 +34,7 @@ User explicitly identified pre-existing dirty auth/frontend changes as an old de
 Not executed: production deployment, real provider embedding/chat/OSS/ASR calls, full Canal-server CDC integration, complete frontend production bundle or live signed HTTP hook deployment. SSE/WS proxying is covered by local network regression fixtures. CanaryCanal protocol behavior uses existing bridge unit tests; Canal continues using its existing process startup dependency in Compose (no new semantic readiness guarantee).
 
 First milestone only: Java business modules/CDC/workers remain behind Go. Streams is single-active with manual crash recovery; LIKE scans have bounded results but no relevance engine; inactive Qdrant points may need cleanup and rebuild status is in memory. Later Go migration remains in the architecture roadmap.
+
+## Whole-branch review
+
+Independent final review found no Critical or Important issues. One minor compatibility issue was verified: the existing frontend reads `message`, while Go returned `error`. Go now exposes the public error through `message`. Five HTTP regression cases first failed on the old response, then passed after the fix: authentication, invalid size, legacy cursor, dependency failure and invalid suggestions. Go race tests across all 5 packages (with actual MySQL), vet and build passed again.
