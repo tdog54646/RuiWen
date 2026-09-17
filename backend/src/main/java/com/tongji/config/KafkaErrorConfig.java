@@ -2,6 +2,7 @@ package com.tongji.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
@@ -24,6 +25,7 @@ import org.springframework.util.backoff.ExponentialBackOff;
  * 注入到默认的 {@code kafkaListenerContainerFactory}，对所有 @KafkaListener 生效。
  */
 @Configuration
+@ConditionalOnProperty(name = "messaging.backend", havingValue = "kafka")
 public class KafkaErrorConfig {
 
     @Bean
@@ -31,6 +33,9 @@ public class KafkaErrorConfig {
     public DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<?, ?> template) {
         // 失败后发到死信 topic：默认命名 <原topic>.DLT，分区与原记录一致。
         DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer((KafkaTemplate<Object, Object>) template);
+        // 死信发布失败必须继续抛错，不能把原消息当作已恢复并提交位点。
+        recoverer.setFailIfSendResultIsError(true);
+        recoverer.setWaitForSendResultTimeout(java.time.Duration.ofSeconds(30));
         // 指数退避：1s -> 2s -> 4s ...，总时长上限 8s（约 3 次重试）
         ExponentialBackOff backOff = new ExponentialBackOff();
         backOff.setInitialInterval(1000L);

@@ -1,40 +1,36 @@
 package com.tongji.counter.event;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tongji.messaging.MessagePublisher;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 /**
  * 计数事件生产者。
  *
- * <p>职责：将业务产生的计数增量事件异步发送到 Kafka 主题，供聚合消费者处理。</p>
+ * <p>职责：将业务产生的计数增量事件发送到选定消息传输，供聚合消费者处理。</p>
  */
 @Service
 @Slf4j
 public class CounterEventProducer {
     public static final String OUTBOX_KEY = "counter:event:outbox";
-    private final KafkaTemplate<String, String> kafka;
+    private final MessagePublisher publisher;
     private final ObjectMapper objectMapper;
     private final StringRedisTemplate redis;
-    private final long sendTimeoutSeconds;
 
-    public CounterEventProducer(KafkaTemplate<String, String> kafka, ObjectMapper objectMapper,
-                                StringRedisTemplate redis,
-                                @Value("${counter.kafka-send-timeout-seconds:10}") long sendTimeoutSeconds) {
-        this.kafka = kafka;
+    public CounterEventProducer(MessagePublisher publisher, ObjectMapper objectMapper,
+                                StringRedisTemplate redis) {
+        this.publisher = publisher;
         this.objectMapper = objectMapper;
         this.redis = redis;
-        this.sendTimeoutSeconds = sendTimeoutSeconds;
     }
 
     /**
-     * 发布计数事件到 Kafka。
+     * 发布计数事件到选定消息传输。
      * @param event 计数事件（实体类型、ID、指标、delta 等）
      */
     public void publish(CounterEvent event) {
@@ -53,7 +49,7 @@ public class CounterEventProducer {
         }
     }
 
-    /** Redis 事实更新与事件入桶原子完成；Kafka 临时失败时由该任务持续补投。 */
+    /** Redis 事实更新与事件入桶原子完成；消息传输临时失败时由该任务持续补投。 */
     @Scheduled(fixedDelayString = "${counter.outbox-relay-delay-ms:1000}")
     public void relayPending() {
         try (Cursor<java.util.Map.Entry<Object, Object>> cursor = redis.opsForHash().scan(
@@ -80,7 +76,6 @@ public class CounterEventProducer {
 
     private void send(CounterEvent event, String payload) throws Exception {
         String key = event.getEntityType() + ":" + event.getEntityId();
-        kafka.send(CounterTopics.EVENTS, key, payload)
-                .get(sendTimeoutSeconds, java.util.concurrent.TimeUnit.SECONDS);
+        publisher.publish(CounterTopics.EVENTS, key, payload);
     }
 }

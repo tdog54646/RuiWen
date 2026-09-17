@@ -7,26 +7,25 @@ import com.alibaba.otter.canal.protocol.Message;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.tongji.messaging.MessagePublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.core.task.TaskExecutor;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
 import java.net.InetSocketAddress;
-import java.util.concurrent.TimeUnit;
 
 /**
- * Canal→Kafka 桥接器。
- * 职责：订阅 outbox 表的行级变更（ROWDATA），仅转发 INSERT/UPDATE 的 payload 字段到 Kafka 主题；批次确认位点确保至少一次语义。
+ * Canal→消息传输桥接器（保留旧类名以降低迁移噪声）。
+ * 职责：订阅 outbox 表的行级变更（ROWDATA），仅转发 INSERT/UPDATE 的 payload 字段；批次确认位点确保至少一次语义。
  * 可靠性：解析失败或非关心类型不提交位点；停止时断开 Canal 连接并清理资源。
  */
 @Service
 public class CanalKafkaBridge implements SmartLifecycle {
-    private final KafkaTemplate<String, String> kafka;
+    private final MessagePublisher publisher;
     private final ObjectMapper objectMapper;
     private final boolean enabled;
     private final String host;
@@ -38,15 +37,14 @@ public class CanalKafkaBridge implements SmartLifecycle {
     private final int batchSize;
     private final long intervalMs;
     private final long reconnectBackoffMs;
-    private final long kafkaSendTimeoutSeconds;
     private volatile boolean running;
     private final TaskExecutor taskExecutor;
     private volatile CanalConnector connector;
     private static final Logger log = LoggerFactory.getLogger(CanalKafkaBridge.class);
 
     /**
-     * Canal 到 Kafka 的桥接器。
-     * @param kafka Kafka 模板
+     * Canal 到选定消息传输的桥接器。
+     * @param publisher 同步消息发布器
      * @param objectMapper JSON 序列化器
      * @param enabled 是否启用
      * @param host Canal 主机
@@ -58,7 +56,7 @@ public class CanalKafkaBridge implements SmartLifecycle {
      * @param batchSize 拉取批次大小
      * @param intervalMs 空轮询间隔毫秒
      */
-    public CanalKafkaBridge(KafkaTemplate<String, String> kafka,
+    public CanalKafkaBridge(MessagePublisher publisher,
                             ObjectMapper objectMapper,
                             @Qualifier("taskExecutor") TaskExecutor taskExecutor,
                             @Value("${canal.enabled}") boolean enabled,
@@ -70,9 +68,8 @@ public class CanalKafkaBridge implements SmartLifecycle {
                             @Value("${canal.filter}") String filter,
                             @Value("${canal.batchSize}") int batchSize,
                             @Value("${canal.intervalMs}") long intervalMs,
-                            @Value("${canal.reconnect-backoff-ms:5000}") long reconnectBackoffMs,
-                            @Value("${canal.kafka-send-timeout-seconds:30}") long kafkaSendTimeoutSeconds) {
-        this.kafka = kafka;
+                            @Value("${canal.reconnect-backoff-ms:5000}") long reconnectBackoffMs) {
+        this.publisher = publisher;
         this.objectMapper = objectMapper;
         this.taskExecutor = taskExecutor;
         this.enabled = enabled;
@@ -85,11 +82,10 @@ public class CanalKafkaBridge implements SmartLifecycle {
         this.batchSize = batchSize;
         this.intervalMs = intervalMs;
         this.reconnectBackoffMs = reconnectBackoffMs;
-        this.kafkaSendTimeoutSeconds = kafkaSendTimeoutSeconds;
     }
 
     /**
-     * 启动桥接器：消费 Canal 并投递到 Kafka。
+     * 启动桥接器：消费 Canal 并投递到选定消息传输。
      */
     @Override
     public void start() {
@@ -184,8 +180,7 @@ public class CanalKafkaBridge implements SmartLifecycle {
             msgNode.put("type", eventType == CanalEntry.EventType.INSERT ? "INSERT" : "UPDATE");
             msgNode.set("data", dataArray);
             String json = objectMapper.writeValueAsString(msgNode);
-            kafka.send(OutboxTopics.CANAL_OUTBOX, table, json)
-                    .get(kafkaSendTimeoutSeconds, TimeUnit.SECONDS);
+            publisher.publish(OutboxTopics.CANAL_OUTBOX, table, json);
         }
     }
 

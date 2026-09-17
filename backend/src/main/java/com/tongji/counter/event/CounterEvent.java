@@ -8,7 +8,7 @@ import lombok.NoArgsConstructor;
  * 计数事件模型。
  *
  * <p>用于描述一次状态变化导致的计数增量（如点赞 +1 / 取消点赞 -1），
- * 由生产者发送到 Kafka，消费者聚合后折叠到汇总计数。</p>
+ * 由生产者发送到选定消息传输，消费者聚合后折叠到汇总计数。</p>
  */
 @Data
 @NoArgsConstructor

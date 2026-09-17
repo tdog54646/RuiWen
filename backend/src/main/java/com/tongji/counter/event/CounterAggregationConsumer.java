@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tongji.cache.RedisKeyScanner;
 import com.tongji.counter.schema.CounterKeys;
 import com.tongji.counter.schema.CounterSchema;
+import com.tongji.messaging.MessageHandler;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -19,7 +20,7 @@ import java.util.Set;
 
 /** 计数事件幂等聚合，并以单条 Lua 原子完成“取增量、写 SDS、删除增量”。 */
 @Service
-public class CounterAggregationConsumer {
+public class CounterAggregationConsumer implements MessageHandler {
 
     private static final long DEDUP_TTL_SECONDS = 7 * 24 * 3600L;
     private final ObjectMapper objectMapper;
@@ -37,8 +38,25 @@ public class CounterAggregationConsumer {
         this.drainScript = script(DRAIN_FIELD_LUA);
     }
 
-    @KafkaListener(topics = CounterTopics.EVENTS, groupId = "counter-agg")
+    @KafkaListener(topics = CounterTopics.EVENTS, groupId = "counter-agg",
+            autoStartup = MessageHandler.KAFKA_AUTO_STARTUP)
     public void onMessage(String message, Acknowledgment ack) throws Exception {
+        handle(message);
+        ack.acknowledge();
+    }
+
+    @Override
+    public String topic() {
+        return CounterTopics.EVENTS;
+    }
+
+    @Override
+    public String groupId() {
+        return "counter-agg";
+    }
+
+    @Override
+    public void handle(String message) throws Exception {
         CounterEvent event = objectMapper.readValue(message, CounterEvent.class);
         validate(event);
         String eventId = event.getEventId();
@@ -48,7 +66,6 @@ public class CounterAggregationConsumer {
         redis.execute(aggregateScript, List.of(aggKey, dedupKey),
                 String.valueOf(event.getIdx()), String.valueOf(event.getDelta()),
                 String.valueOf(DEDUP_TTL_SECONDS));
-        ack.acknowledge();
     }
 
     @Scheduled(fixedDelay = 1000L)

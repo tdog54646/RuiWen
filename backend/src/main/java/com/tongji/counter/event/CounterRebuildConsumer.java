@@ -3,6 +3,7 @@ package com.tongji.counter.event;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tongji.counter.schema.CounterKeys;
 import com.tongji.counter.schema.CounterSchema;
+import com.tongji.messaging.MessageHandler;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -21,7 +22,7 @@ import java.util.HexFormat;
  */
 @Service
 @ConditionalOnProperty(name = "counter.rebuild.enabled", havingValue = "true")
-public class CounterRebuildConsumer {
+public class CounterRebuildConsumer implements MessageHandler {
 
     private final ObjectMapper objectMapper;
     private final StringRedisTemplate redis;
@@ -38,9 +39,26 @@ public class CounterRebuildConsumer {
     @KafkaListener(
             topics = CounterTopics.EVENTS,
             groupId = "counter-rebuild",
-            properties = {"auto.offset.reset=earliest"}
+            properties = {"auto.offset.reset=earliest"},
+            autoStartup = MessageHandler.KAFKA_AUTO_STARTUP
     )
     public void onMessage(String message, Acknowledgment ack) throws Exception {
+        handle(message);
+        ack.acknowledge();
+    }
+
+    @Override
+    public String topic() {
+        return CounterTopics.EVENTS;
+    }
+
+    @Override
+    public String groupId() {
+        return "counter-rebuild";
+    }
+
+    @Override
+    public void handle(String message) throws Exception {
         // 灾备场景：从最早位点回放历史事件，直接折叠到 SDS
         CounterEvent evt = objectMapper.readValue(message, CounterEvent.class);
         if (evt.getIdx() < 0 || evt.getIdx() >= CounterSchema.SCHEMA_LEN
@@ -59,7 +77,6 @@ public class CounterRebuildConsumer {
                 String.valueOf(evt.getIdx()),
                 String.valueOf(evt.getDelta()),
                 String.valueOf(7 * 24 * 3600));
-        ack.acknowledge();
     }
 
     // 复用与聚合消费者一致的原子计数折叠脚本

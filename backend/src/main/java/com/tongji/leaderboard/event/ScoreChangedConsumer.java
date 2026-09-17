@@ -6,6 +6,7 @@ import com.tongji.counter.event.CounterTopics;
 import com.tongji.knowpost.mapper.KnowPostMapper;
 import com.tongji.knowpost.model.KnowPost;
 import com.tongji.leaderboard.service.LeaderboardWriteService;
+import com.tongji.messaging.MessageHandler;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -17,12 +18,12 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
 /**
- * 排行榜分数变更事件 Kafka 消费者。
+ * 排行榜分数变更事件消费者。
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class ScoreChangedConsumer {
+public class ScoreChangedConsumer implements MessageHandler {
 
     private static final String METRIC_LIKE = "like";
 
@@ -33,12 +34,28 @@ public class ScoreChangedConsumer {
     /**
      * 消费事件并调用写链路；成功后手动 ack。
      */
-    @KafkaListener(topics = CounterTopics.EVENTS, groupId = "leaderboard-write")
+    @KafkaListener(topics = CounterTopics.EVENTS, groupId = "leaderboard-write",
+            autoStartup = MessageHandler.KAFKA_AUTO_STARTUP)
     public void onMessage(String message, Acknowledgment ack) {
+        handle(message);
+        ack.acknowledge();
+    }
+
+    @Override
+    public String topic() {
+        return CounterTopics.EVENTS;
+    }
+
+    @Override
+    public String groupId() {
+        return "leaderboard-write";
+    }
+
+    @Override
+    public void handle(String message) {
         try {
             CounterEvent event = objectMapper.readValue(message, CounterEvent.class);
             if (!METRIC_LIKE.equals(event.getMetric()) || !"knowpost".equals(event.getEntityType())) {
-                ack.acknowledge();
                 return;
             }
 
@@ -53,7 +70,6 @@ public class ScoreChangedConsumer {
                 throw new IllegalStateException("排行榜事件找不到内容作者: " + postId);
             }
             if (!"published".equals(post.getStatus())) {
-                ack.acknowledge();
                 return;
             }
             long ownerId = post.getCreatorId();
@@ -65,7 +81,6 @@ public class ScoreChangedConsumer {
                         message.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
             }
             leaderboardWriteService.onCounterEvent(eventId, ownerId, rankName, event.getDelta());
-            ack.acknowledge();
         } catch (Exception ex) {
             log.warn("Consume counter event failed; delegating to retry/DLT, message={}", message, ex);
             throw new IllegalStateException("排行榜事件处理失败", ex);

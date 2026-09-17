@@ -1,7 +1,7 @@
 package com.tongji.relation.outbox;
 
 /**
- * Outbox 相关 Kafka 主题常量。
+ * Outbox 相关消息主题常量。
  * 约定：Canal 将 outbox 表的行变更转发至主题 `canal-outbox`，下游消费者据此处理。
  */
 public final class OutboxTopics {
@@ -11,4 +11,3 @@ public final class OutboxTopics {
     private OutboxTopics() {}
     public static final String CANAL_OUTBOX = "canal-outbox";
 }
-

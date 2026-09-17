@@ -3,6 +3,7 @@ package com.tongji.relation.outbox;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tongji.relation.event.RelationEvent;
+import com.tongji.messaging.MessageHandler;
 import com.tongji.relation.processor.RelationEventProcessor;
 import com.tongji.util.OutboxMessageUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -18,7 +19,7 @@ import java.util.List;
  */
 @Slf4j
 @Service
-public class CanalOutboxConsumer {
+public class CanalOutboxConsumer implements MessageHandler {
     private final ObjectMapper objectMapper;
     private final RelationEventProcessor processor;
 
@@ -34,16 +35,32 @@ public class CanalOutboxConsumer {
 
     /**
      * 消费 Canal outbox 消息并转为关系事件处理。
-     * 监听 Canal→Kafka 桥接写入的 outbox 主题；使用手动位点提交
-     * @param message Kafka 消息内容
+     * Kafka 适配器监听 outbox 主题；使用手动位点提交。
+     * @param message 消息内容
      * @param ack 位点确认对象
      */
-    @KafkaListener(topics = OutboxTopics.CANAL_OUTBOX, groupId = "relation-outbox-consumer")
+    @KafkaListener(topics = OutboxTopics.CANAL_OUTBOX, groupId = "relation-outbox-consumer",
+            autoStartup = MessageHandler.KAFKA_AUTO_STARTUP)
     public void onMessage(String message, Acknowledgment ack) {
+        handle(message);
+        ack.acknowledge();
+    }
+
+    @Override
+    public String topic() {
+        return OutboxTopics.CANAL_OUTBOX;
+    }
+
+    @Override
+    public String groupId() {
+        return "relation-outbox-consumer";
+    }
+
+    @Override
+    public void handle(String message) {
         try {
             List<JsonNode> rows = OutboxMessageUtil.extractRows(objectMapper, message);
             if (rows.isEmpty()) {
-                ack.acknowledge();
                 return;
             }
             for (JsonNode row : rows) {
@@ -72,11 +89,10 @@ public class CanalOutboxConsumer {
                 }
                 processor.process(evt);
             }
-            ack.acknowledge();
         } catch (Exception e) {
             // 1. 打印完整的错误日志
             log.error("消费 Canal Outbox 消息失败, message: {}", message, e);
-            // 2. 必须将异常抛出！触发 Spring Kafka 的重试机制，避免假性丢失和重启雪崩
+            // 必须将异常抛出，让当前传输保留 pending 或触发重试/DLT。
             throw new RuntimeException("处理 Outbox 消息失败", e);
         }
     }

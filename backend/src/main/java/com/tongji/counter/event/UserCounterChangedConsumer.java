@@ -5,6 +5,7 @@ import com.tongji.counter.schema.UserCounterKeys;
 import com.tongji.counter.service.UserCounterService;
 import com.tongji.knowpost.mapper.KnowPostMapper;
 import com.tongji.knowpost.model.KnowPost;
+import com.tongji.messaging.MessageHandler;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -16,9 +17,9 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
 
-/** 通过 Kafka 可靠、幂等地维护作者获赞/获收藏计数。 */
+/** 通过选定消息传输可靠、幂等地维护作者获赞/获收藏计数。 */
 @Service
-public class UserCounterChangedConsumer {
+public class UserCounterChangedConsumer implements MessageHandler {
 
     private final ObjectMapper objectMapper;
     private final KnowPostMapper knowPostMapper;
@@ -37,19 +38,34 @@ public class UserCounterChangedConsumer {
         this.applyScript.setScriptText(APPLY_LUA);
     }
 
-    @KafkaListener(topics = CounterTopics.EVENTS, groupId = "user-counter-write")
+    @KafkaListener(topics = CounterTopics.EVENTS, groupId = "user-counter-write",
+            autoStartup = MessageHandler.KAFKA_AUTO_STARTUP)
     public void onMessage(String message, Acknowledgment ack) throws Exception {
+        handle(message);
+        ack.acknowledge();
+    }
+
+    @Override
+    public String topic() {
+        return CounterTopics.EVENTS;
+    }
+
+    @Override
+    public String groupId() {
+        return "user-counter-write";
+    }
+
+    @Override
+    public void handle(String message) throws Exception {
         CounterEvent event = objectMapper.readValue(message, CounterEvent.class);
         if (!"knowpost".equals(event.getEntityType())
                 || (!"like".equals(event.getMetric()) && !"fav".equals(event.getMetric()))) {
-            ack.acknowledge();
             return;
         }
         long postId = Long.parseLong(event.getEntityId());
         KnowPost post = knowPostMapper.findById(postId);
         // 删除流程会按位图事实统一扣减；删除后到达的旧事件不能重新加回作者计数。
         if (post == null || post.getCreatorId() == null || "deleted".equals(post.getStatus())) {
-            ack.acknowledge();
             return;
         }
         if (event.getDelta() != 1 && event.getDelta() != -1) {
@@ -70,7 +86,6 @@ public class UserCounterChangedConsumer {
         if (current == null || "deleted".equals(current.getStatus())) {
             userCounterService.rebuildAllCounters(post.getCreatorId());
         }
-        ack.acknowledge();
     }
 
     private static final String APPLY_LUA = """
