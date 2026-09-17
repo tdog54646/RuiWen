@@ -95,8 +95,8 @@ if got := EscapeLike(`50%_!`); got != `50!%!_!!` { t.Fatalf("got %q", got) }
 - [x] 新库 schema 包含迁移表；旧库先显式 migration，再构建/重启。原数据卷不删除。
 - [x] 发布脚本打包两个后端镜像，Go Dockerfile/CI 进入验证；默认 env 不保留 ES。
 - [x] 隔离 MySQL/Redis/Qdrant 实测：迁移幂等、Go LIKE 权限/正文、流式代理、向量 REST、Streams/Kafka 选项 Compose 渲染；运行 Go race/vet 与全部可离线 Java 测试。
-- [ ] 任务级审查已完成，整分支审查进行中；修复实际问题并记录证据。
-- [ ] 仅提交迁移相关文件，完成整分支检查后回到原功能分支集成。原未提交修改已由用户确认是旧 demo 并要求删除；已按原始清单清理。
+- [x] 任务级与整分支审查通过；修复搜索错误响应与前端 `message` 字段不一致的问题，5 个新增回归场景先失败后通过，复审无遗留问题。
+- [x] 仅提交迁移相关文件，已快进集成到原功能分支 `feature/go-rag-architecture` 并在主目录完成复测。原未提交修改已由用户确认是旧 demo 并要求删除；已按原始清单清理。
 
 ## 实施补充与验收
 
@@ -104,4 +104,5 @@ if got := EscapeLike(`50%_!`); got != `50!%!_!!` { t.Fatalf("got %q", got) }
 - 普通启动不自动扫描全部 OSS 正文；历史投影由管理员显式重建。旧数据库先执行 `deploy/mysql/migration-search-qdrant.sql`。
 - 已修复联调发现的批量 Redis SDS 反序列化问题，以及发布钩子沿用旧 IMAGE_TAG 和漏重启 Java 服务的问题。
 - 最终去除旧 demo 后：Java 95 项测试，0 失败/0 错误、3 项外部视觉模型测试跳过；Go 5 个包竞态测试、vet、编译通过；两个消息模式的真实搜索/认证/点赞计数链路通过；MySQL/Redis/Qdrant 集成通过；发布钩子 2 项测试通过。
+- 原主目录另有被 Git 忽略的本地 ES 评测实验，导致集成后的本地编译失败。35 个源文件、测试与数据文件已完整归档到 `.local/rag-reports/archived-es-evaluation-2026-09-17/`，逐文件 SHA-256 验证，未删除或纳入提交；移出源码路径后主目录的 Java、Go 与发布钩子测试全部通过。
 - 未执行生产发布、真实 AI/OSS/ASR 请求、完整 Canal 服务集成和前端生产构建。SSE/WS 使用本地网络 fixture 验证。
