@@ -51,3 +51,6 @@ CLAUDE.md
 /backend/src/main/java/com/tongji/llm/rag/eval/
 /backend/src/test/java/com/tongji/llm/rag/eval/
 /backend/src/test/resources/rag-eval/
+
+# Isolated migration workspaces
+/.worktrees/
