@@ -164,7 +164,7 @@ For an existing database, run the upgrade procedure first, substituting `--env-f
 
 ## Deployment hook
 
-The existing signed hook still verifies timestamp, HMAC, SHA-256 and archive paths, then loads application images and restarts services. Its default `DEPLOY_SERVICES` now includes `legacy-backend backend frontend nginx`. Existing hook environment files must be updated to include `legacy-backend` too.
+The existing signed hook still verifies timestamp, HMAC, SHA-256 and archive paths, then loads application images and restarts services. Its default `DEPLOY_SERVICES` now includes `legacy-backend backend frontend nginx`. Existing hook environment files must be updated to include `legacy-backend` too. A successful upload persists its signed release tag in `.env.docker` and passes that tag to Compose; other private settings are preserved. A failed recreation restores the previous environment file, but does not automatically roll back partially recreated containers.
 
 The hook does not execute database migrations or drain broker backlogs. Perform those steps manually before the first migration release; deploy the new infrastructure once before using routine hook updates.
 

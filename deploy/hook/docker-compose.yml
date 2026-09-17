@@ -15,7 +15,7 @@ services:
       SIGNATURE_TTL_SECONDS: ${SIGNATURE_TTL_SECONDS:-600}
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-4294967296}
       KEEP_RELEASES: ${KEEP_RELEASES:-3}
-      DEPLOY_SERVICES: ${DEPLOY_SERVICES:-backend frontend nginx}
+      DEPLOY_SERVICES: ${DEPLOY_SERVICES:-legacy-backend backend frontend nginx}
     volumes:
       - /opt/ruiwen:/opt/ruiwen
       - /var/run/docker.sock:/var/run/docker.sock

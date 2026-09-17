@@ -121,13 +121,14 @@ def save_upload(handler: BaseHTTPRequestHandler, tag: str, expected_sha: str, co
     return final_path
 
 
-def run(cmd: list[str], *, cwd: Path, log_file: Path) -> None:
+def run(cmd: list[str], *, cwd: Path, log_file: Path, extra_env: dict[str, str] | None = None) -> None:
     with log_file.open("a", encoding="utf-8") as log:
         log.write(f"\n$ {' '.join(cmd)}\n")
         log.flush()
         proc = subprocess.run(
             cmd,
             cwd=str(cwd),
+            env={**os.environ, **extra_env} if extra_env is not None else None,
             text=True,
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -165,6 +166,36 @@ def validate_release_archive(release_path: Path) -> None:
             raise DeployError(HTTPStatus.BAD_REQUEST, f"release archive includes private env file: {parts[-1]}")
 
 
+def persist_image_tag(env_path: Path, tag: str) -> None:
+    """Update only the selected image tag while preserving private configuration and mode."""
+    if not TAG_RE.fullmatch(tag):
+        raise DeployError(HTTPStatus.BAD_REQUEST, "invalid release tag")
+    lines = []
+    replaced = False
+    for line in env_path.read_text(encoding="utf-8").splitlines(keepends=True):
+        if re.match(r"^\s*(?:export\s+)?IMAGE_TAG\s*=", line):
+            if not replaced:
+                lines.append(f"IMAGE_TAG={tag}\n")
+                replaced = True
+        else:
+            lines.append(line)
+    if not replaced:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.append(f"IMAGE_TAG={tag}\n")
+    descriptor, name = tempfile.mkstemp(prefix=".env-deploy-", dir=env_path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            output.write("".join(lines))
+        metadata = env_path.stat()
+        temporary.chmod(metadata.st_mode & 0o777)
+        os.chown(temporary, metadata.st_uid, metadata.st_gid)
+        temporary.replace(env_path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def deploy_release(release_path: Path, tag: str) -> Path:
     timestamp = time.strftime("%Y%m%d-%H%M%S")
     log_dir = RELEASES_DIR / "logs"
@@ -181,8 +212,11 @@ def deploy_release(release_path: Path, tag: str) -> Path:
 
     validate_release_archive(release_path)
 
-    env_backup = Path(tempfile.mkstemp(prefix="ruiwen-env-", suffix=".docker")[1])
+    descriptor, backup_name = tempfile.mkstemp(prefix="ruiwen-env-", suffix=".docker")
+    os.close(descriptor)
+    env_backup = Path(backup_name)
     shutil.copy2(env_path, env_backup)
+    deployed = False
     try:
         run(["tar", "-xzf", str(release_path), "--strip-components=1", "-C", str(APP_DIR)], cwd=APP_DIR, log_file=log_file)
         shutil.copy2(env_backup, env_path)
@@ -193,14 +227,19 @@ def deploy_release(release_path: Path, tag: str) -> Path:
 
         run(["docker", "load", "-i", str(images_tar)], cwd=APP_DIR, log_file=log_file)
         images_tar.unlink(missing_ok=True)
+        persist_image_tag(env_path, tag)
         run(
             ["docker", "compose", "--env-file", ".env.docker", "up", "-d", "--force-recreate", *DEPLOY_SERVICES],
             cwd=APP_DIR,
             log_file=log_file,
+            extra_env={"IMAGE_TAG": tag},
         )
-        run(["docker", "compose", "--env-file", ".env.docker", "ps"], cwd=APP_DIR, log_file=log_file)
+        run(["docker", "compose", "--env-file", ".env.docker", "ps"],
+            cwd=APP_DIR, log_file=log_file, extra_env={"IMAGE_TAG": tag})
+        deployed = True
     finally:
-        shutil.copy2(env_backup, env_path)
+        if not deployed:
+            shutil.copy2(env_backup, env_path)
         env_backup.unlink(missing_ok=True)
 
     # 清理未被运行容器引用的旧版本镜像（部署已完成、新镜像已被运行容器引用）。

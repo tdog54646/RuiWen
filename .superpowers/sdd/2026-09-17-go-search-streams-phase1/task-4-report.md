@@ -14,3 +14,9 @@ Checks already run:
 Final aggregate tests and fresh full-chain Redis/Kafka smoke remain to be completed by the parent; this report does not claim those are finished. No frontend bundle or real external AI/OSS/ASR call is part of acceptance; those product integrations remain through the Java proxy. No production services or data volumes were changed.
 
 Operational limit chosen after ordering review: Streams uses fail-closed single active worker ownership without expiry; normal drain releases ownership, hard crashes require confirmed-dead operator recovery. Documented in DEPLOY_DOCKER.md; Kafka remains available for its partitioned consumer behavior. This avoids unsafe TTL takeover while an old handler can still write.
+
+## Review follow-up
+
+Fixed two release-hook findings: persistent IMAGE_TAG now follows the signed uploaded tag on successful deployment (explicit Compose child environment prevents inherited IMAGE_TAG override); failed deployment restores the prior env, while preserving private values/mode. Packaged hook Compose fallback now includes legacy-backend. Regression uses actual temporary tar extraction with a stub Docker boundary, runs two consecutive tags and verifies chosen/persisted tags, secret preservation and failure rollback. RED reproduced all findings; GREEN: 2 Python tests passed. Effective hook Compose configuration independently confirms legacy-backend in the default. These tests do not run a real release deployment or destructive Docker image pruning.
+
+User explicitly identified pre-existing dirty auth/frontend changes as an old demo and instructed deletion. Parent verified their patch hash, then restored exactly those 20 tracked paths and deleted only the 3 copied untracked demo files. Final tests must run again without that demo baseline.
