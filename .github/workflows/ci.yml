@@ -44,6 +44,10 @@ jobs:
           key: maven-${{ hashFiles('backend/pom.xml', 'backend/.mvn/maven.config') }}
           restore-keys: maven-
 
+      - name: Release hook regression tests
+        working-directory: .
+        run: python3 -m unittest discover -s deploy/hook -p 'test_*.py'
+
       - name: Offline test suite
         run: mvn -B '-Dtest=!GuoYangCodeSenderTest,!ClearEntityCountsVerificationTest' test
 

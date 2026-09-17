@@ -1,6 +1,6 @@
 # Go 搜索入口、Qdrant 与 Redis Streams 第一阶段迁移计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 交付无 Elasticsearch 运行依赖、Go 搜索入口、默认 Redis Streams 且可切 Kafka 的可运行过渡版本。
 
@@ -38,14 +38,14 @@
 - 搜索 JOIN users、know_posts、search_documents；status=published、visible=public 必须在 SQL 中；标题/描述或已验证指纹的正文 LIKE；tags 为 OR 匹配，与现有行为一致；按 publish_time DESC、id DESC，游标绑定 q/tags、格式校验，过期旧 ES 游标返回明确 400；LIMIT size+1 推导 hasMore。
 - 从 SQL 提取摘要为纯文本，不输出任意 HTML；输出 IDs 为字符串、空列表为 []。
 
-- [ ] 写 Go HTTP/查询边界、通配符、游标、权限与代理流式测试；Java 批量计数权限/参数测试。示例断言：
+- [x] 写 Go HTTP/查询边界、通配符、游标、权限与代理流式测试；Java 批量计数权限/参数测试。示例断言：
 ```go
 if got := EscapeLike(`50%_!`); got != `50!%!_!!` { t.Fatalf("got %q", got) }
 ```
-- [ ] 执行 `go test ./...`，记录功能未实现导致的失败。
-- [ ] 完成配置、SQL repository、Go HTTP、legacy 认证/互动适配器和 Java 批量 endpoint；配置缺失应启动失败。
-- [ ] `go test -race ./...`、`go vet ./...`、`go build ./cmd/api`；真实 MySQL 集成测试覆盖公开/私有/删除/旧正文/字面量通配符/翻页；外部环境用 `TEST_MYSQL_DSN`，普通单测无需服务。
-- [ ] 单独提交并写报告。
+- [x] 执行 `go test ./...`，记录功能未实现导致的失败。
+- [x] 完成配置、SQL repository、Go HTTP、legacy 认证/互动适配器和 Java 批量 endpoint；配置缺失应启动失败。
+- [x] `go test -race ./...`、`go vet ./...`、`go build ./cmd/api`；真实 MySQL 集成测试覆盖公开/私有/删除/旧正文/字面量通配符/翻页；外部环境用 `TEST_MYSQL_DSN`，普通单测无需服务。
+- [x] 单独提交并写报告。
 
 ## Task 2: 移除 Java ES，改 Qdrant 与 MySQL 投影
 
@@ -60,11 +60,11 @@ if got := EscapeLike(`50%_!`); got != `50!%!_!!` { t.Fatalf("got %q", got) }
 - 全量重建/管理统计必须可运行；移除 ES 的 alias/mapping 迁移语义，兼容管理 DTO 后提供 Qdrant collection 初始化/重建；不允许把后端不可用显示为成功的零统计。
 - 创建安全 `CREATE TABLE IF NOT EXISTS` SQL（共享 search_documents schema 见上），支持既有库显式执行迁移；不在启动时破坏表。
 
-- [ ] 针对 Qdrant HTTP 操作、失败不激活、私有候选过滤、MySQL 权限变更、LIKE 转义编写失败测试。用本地 HTTP fixture 模拟实际 REST 契约，业务数据库边界可用 Mockito/JDBC stub。
-- [ ] 运行受影响测试并记录失败。
-- [ ] 实现替换并删除全部运行中的 ES 导入/配置类型；原 BM25 方法若仅用于兼容调用者，命名/注释清楚表明 LIKE 行为。
-- [ ] 运行相关 Java 测试与编译，测试不能依赖真实模型服务；提供供主代理真实 Qdrant 集成验证的命令。
-- [ ] 单独提交并写报告（表结构与配置名清单、保留的能力限制）。
+- [x] 针对 Qdrant HTTP 操作、失败不激活、私有候选过滤、MySQL 权限变更、LIKE 转义编写失败测试。用本地 HTTP fixture 模拟实际 REST 契约，业务数据库边界可用 Mockito/JDBC stub。
+- [x] 运行受影响测试并记录失败。
+- [x] 实现替换并删除全部运行中的 ES 导入/配置类型；原 BM25 方法若仅用于兼容调用者，命名/注释清楚表明 LIKE 行为。
+- [x] 运行相关 Java 测试与编译，测试不能依赖真实模型服务；提供供主代理真实 Qdrant 集成验证的命令。
+- [x] 单独提交并写报告（表结构与配置名清单、保留的能力限制）。
 
 ## Task 3: Redis Streams 默认消息传输，Kafka 可选
 
@@ -80,20 +80,28 @@ if got := EscapeLike(`50%_!`); got != `50!%!_!!` { t.Fatalf("got %q", got) }
 - 保留 Redis 位图 Outbox、relay、既有 dedup 行为；队列单独 Redis 连接不改变事实位图所在实例。
 - 此阶段至少一次投递，不承诺 exactly-once 或零丢失；不得忽略抛出的后台错误。
 
-- [ ] 写默认模式无 Kafka、发布失败不 ACK、pending 恢复、两个组独立处理、死信后 ACK 的失败测试。
-- [ ] 运行受影响测试并记录失败。
-- [ ] 实现两种传输和所有生产者/消费者接线，保留业务行为。
-- [ ] 运行相关 Java 测试；提供真实 Redis 集成测试，以 `TEST_EVENT_REDIS_PORT` 等独立配置运行。
-- [ ] 单独提交并写报告；列出 application.yml 所需配置与消息恢复限制。
+- [x] 写默认模式无 Kafka、发布失败不 ACK、pending 恢复、两个组独立处理、死信后 ACK 的失败测试。
+- [x] 运行受影响测试并记录失败。
+- [x] 实现两种传输和所有生产者/消费者接线，保留业务行为。
+- [x] 运行相关 Java 测试；提供真实 Redis 集成测试，以 `TEST_EVENT_REDIS_PORT` 等独立配置运行。
+- [x] 单独提交并写报告；列出 application.yml 所需配置与消息恢复限制。
 
 ## Task 4: 部署、文档、集成和阶段收口
 
 **Files:** 主代理拥有 docker-compose.yml、deploy/docker-compose.runtime.yml、deploy/nginx/default.conf、.env 示例、发布脚本、CI、README/DEPLOY_DOCKER.md、架构文档；删除 deploy/elasticsearch 分发目录；整合 application.yml。
 
-- [ ] 架构更新明确 LIKE / ES 立即退出运行栈 / Redis 默认，不把目标阶段能力标记为已经实现。
-- [ ] 默认 frontend → Go backend → legacy-backend；Nginx SSE/WS 保留；Canal、Qdrant、redis-events 加 healthcheck/持久卷；Kafka 和 Kafka UI 用 kafka profile，并去除默认依赖。
-- [ ] 新库 schema 包含迁移表；旧库先显式 migration，再构建/重启。原数据卷不删除。
-- [ ] 发布脚本打包两个后端镜像，Go Dockerfile/CI 进入验证；默认 env 不保留 ES。
-- [ ] 隔离 MySQL/Redis/Qdrant 实测：迁移幂等、Go LIKE 权限/正文、流式代理、向量 REST、Streams/Kafka 选项 Compose 渲染；运行 Go race/vet 与全部可离线 Java 测试。
-- [ ] 任务级与整分支代码审查，修复实际问题，记录证据。
-- [ ] 仅提交迁移相关文件，回到原功能分支集成；校验用户原修改未被覆盖。报告本阶段完成内容与下一阶段尚未迁移模块。
+- [x] 架构更新明确 LIKE / ES 立即退出运行栈 / Redis 默认，不把目标阶段能力标记为已经实现。
+- [x] 默认 frontend → Go backend → legacy-backend；Nginx SSE/WS 保留；Qdrant、redis-events 加 healthcheck/持久卷，Canal 沿用现有进程启动依赖及持久卷；Kafka 和 Kafka UI 用 kafka profile，并去除默认依赖。
+- [x] 新库 schema 包含迁移表；旧库先显式 migration，再构建/重启。原数据卷不删除。
+- [x] 发布脚本打包两个后端镜像，Go Dockerfile/CI 进入验证；默认 env 不保留 ES。
+- [x] 隔离 MySQL/Redis/Qdrant 实测：迁移幂等、Go LIKE 权限/正文、流式代理、向量 REST、Streams/Kafka 选项 Compose 渲染；运行 Go race/vet 与全部可离线 Java 测试。
+- [ ] 任务级审查已完成，整分支审查进行中；修复实际问题并记录证据。
+- [ ] 仅提交迁移相关文件，完成整分支检查后回到原功能分支集成。原未提交修改已由用户确认是旧 demo 并要求删除；已按原始清单清理。
+
+## 实施补充与验收
+
+- Streams 第一阶段采用无过期所有权 key 的单活消费；逐个完成最早 pending 再读取新消息，避免加减计数重试乱序。异常退出需确认旧进程死亡后解除占用；不承诺自动故障转移，Kafka 继续可选。
+- 普通启动不自动扫描全部 OSS 正文；历史投影由管理员显式重建。旧数据库先执行 `deploy/mysql/migration-search-qdrant.sql`。
+- 已修复联调发现的批量 Redis SDS 反序列化问题，以及发布钩子沿用旧 IMAGE_TAG 和漏重启 Java 服务的问题。
+- 最终去除旧 demo 后：Java 95 项测试，0 失败/0 错误、3 项外部视觉模型测试跳过；Go 5 个包竞态测试、vet、编译通过；两个消息模式的真实搜索/认证/点赞计数链路通过；MySQL/Redis/Qdrant 集成通过；发布钩子 2 项测试通过。
+- 未执行生产发布、真实 AI/OSS/ASR 请求、完整 Canal 服务集成和前端生产构建。SSE/WS 使用本地网络 fixture 验证。

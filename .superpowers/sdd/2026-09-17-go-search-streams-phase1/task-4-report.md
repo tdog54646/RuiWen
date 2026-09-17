@@ -11,7 +11,7 @@ Checks already run:
 - bash -n release packaging script, Python AST parse of hook, git diff --check passed.
 - Real Java/Go startup exposed and fixed KafkaAdmin issue; authenticated MySQL search, suggestions, public filtering and literal wildcard passed. Counter flow exposed an existing raw-byte pipeline deserialization bug, fixed by Task1 with real Redis regression.
 
-Final aggregate tests and fresh full-chain Redis/Kafka smoke remain to be completed by the parent; this report does not claim those are finished. No frontend bundle or real external AI/OSS/ASR call is part of acceptance; those product integrations remain through the Java proxy. No production services or data volumes were changed.
+Final aggregate tests and fresh Redis/Kafka smoke were completed by the parent after removing the user-identified old demo: Java clean test/package reports 95 tests, 0 failures, 0 errors, 3 skipped external vision tests. See the final verification section below. No frontend bundle or real external AI/OSS/ASR call is part of acceptance; those product integrations remain through the Java proxy. No production services or data volumes were changed.
 
 Operational limit chosen after ordering review: Streams uses fail-closed single active worker ownership without expiry; normal drain releases ownership, hard crashes require confirmed-dead operator recovery. Documented in DEPLOY_DOCKER.md; Kafka remains available for its partitioned consumer behavior. This avoids unsafe TTL takeover while an old handler can still write.
 
@@ -20,3 +20,17 @@ Operational limit chosen after ordering review: Streams uses fail-closed single 
 Fixed two release-hook findings: persistent IMAGE_TAG now follows the signed uploaded tag on successful deployment (explicit Compose child environment prevents inherited IMAGE_TAG override); failed deployment restores the prior env, while preserving private values/mode. Packaged hook Compose fallback now includes legacy-backend. Regression uses actual temporary tar extraction with a stub Docker boundary, runs two consecutive tags and verifies chosen/persisted tags, secret preservation and failure rollback. RED reproduced all findings; GREEN: 2 Python tests passed. Effective hook Compose configuration independently confirms legacy-backend in the default. These tests do not run a real release deployment or destructive Docker image pruning.
 
 User explicitly identified pre-existing dirty auth/frontend changes as an old demo and instructed deletion. Parent verified their patch hash, then restored exactly those 20 tracked paths and deleted only the 3 copied untracked demo files. Final tests must run again without that demo baseline.
+
+## Final verification — 2026-09-17
+
+- Final source (without old demo): clean Java suite and package, 95 tests / 0 failures / 0 errors / 3 external vision skips. Existing real SMS and unrelated host Redis verification classes excluded; actual MySQL, Qdrant, Streams and binary Redis counter integrations explicitly enabled against isolated task services. Logs include known Mockito/JVM warnings and intentionally failing fixture logs; no claim of pristine output.
+- Go: all 5 packages pass race tests, including a disposable actual MySQL database; vet and build pass. Docker image rebuild passes after shutdown fix.
+- Runtime Redis mode: Java starts in about 4 seconds with Kafka pointed at a closed port; no KafkaAdmin connection attempt. Go readiness, auth proxy, unauthenticated search rejection, MySQL literal wildcard matching/public ACL, suggestions, like/unlike events and real batch counts pass. All counter-related groups reach zero lag and pending. Normal Java stop releases the owner key.
+- Runtime Kafka mode: same end-to-end auth/search/interaction smoke passes; event Redis stream length does not increase and no Streams owner is acquired. Six Kafka listener groups receive assignments. Repeated with final clean Java build after demo deletion.
+- Qdrant REST integration includes actual point writes, permission filters and collection validation; MySQL cases exercise stale source/visibility/version and delayed deletion. Source SQL migration runs twice safely.
+- Dev/runtime Compose redis and kafka modes parse and satisfy routing/transport assertions. Release hook: 2 Python behavioral tests pass, packaged Compose default includes Java; release script shell syntax passes.
+- Clean JAR inspection confirms no ES libraries/config classes or old Java public-search controller/service.
+
+Not executed: production deployment, real provider embedding/chat/OSS/ASR calls, full Canal-server CDC integration, complete frontend production bundle or live signed HTTP hook deployment. SSE/WS proxying is covered by local network regression fixtures. CanaryCanal protocol behavior uses existing bridge unit tests; Canal continues using its existing process startup dependency in Compose (no new semantic readiness guarantee).
+
+First milestone only: Java business modules/CDC/workers remain behind Go. Streams is single-active with manual crash recovery; LIKE scans have bounded results but no relevance engine; inactive Qdrant points may need cleanup and rebuild status is in memory. Later Go migration remains in the architecture roadmap.
