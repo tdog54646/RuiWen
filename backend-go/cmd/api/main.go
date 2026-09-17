@@ -54,18 +54,42 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			logger.Error("graceful shutdown failed", "error", err)
-		}
-	}()
-
 	logger.Info("Go API listening", "address", cfg.ListenAddr)
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := serveUntilSignal(ctx, server, server.ListenAndServe, 10*time.Second); err != nil {
 		logger.Error("HTTP server failed", "error", err)
 		os.Exit(1)
 	}
+}
+
+func serveUntilSignal(
+	ctx context.Context,
+	server *http.Server,
+	serve func() error,
+	shutdownTimeout time.Duration,
+) error {
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- serve()
+	}()
+
+	select {
+	case err := <-serveDone:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	shutdownErr := server.Shutdown(shutdownCtx)
+	serveErr := <-serveDone
+	if shutdownErr != nil {
+		return shutdownErr
+	}
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		return serveErr
+	}
+	return nil
 }
