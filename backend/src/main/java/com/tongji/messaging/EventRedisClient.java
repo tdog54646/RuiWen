@@ -18,6 +18,7 @@ import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.connection.stream.StreamReadOptions;
 import org.springframework.data.redis.core.StreamOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -36,6 +37,10 @@ import java.util.Map;
 @Component
 @ConditionalOnProperty(name = "messaging.backend", havingValue = "redis", matchIfMissing = true)
 public class EventRedisClient implements InitializingBean, DisposableBean {
+
+    private static final DefaultRedisScript<Long> RELEASE_OWNER = new DefaultRedisScript<>(
+            "if redis.call('get', KEYS[1]) == ARGV[1] then " +
+                    "return redis.call('del', KEYS[1]) else return 0 end", Long.class);
 
     private final String host;
     private final int port;
@@ -129,6 +134,15 @@ public class EventRedisClient implements InitializingBean, DisposableBean {
 
     void acknowledge(String stream, String group, RecordId id) {
         operations().acknowledge(stream, group, id);
+    }
+
+    boolean acquireWorkerOwnership(String ownerKey, String token) {
+        return Boolean.TRUE.equals(template.opsForValue().setIfAbsent(ownerKey, token));
+    }
+
+    boolean releaseWorkerOwnership(String ownerKey, String token) {
+        Long released = template.execute(RELEASE_OWNER, List.of(ownerKey), token);
+        return Long.valueOf(1L).equals(released);
     }
 
     StringRedisTemplate template() {

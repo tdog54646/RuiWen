@@ -9,12 +9,16 @@ import org.springframework.data.domain.Range;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -41,6 +45,7 @@ class RedisStreamsTransportTest {
         for (String stream : streams) {
             redis.template().delete(stream);
         }
+        redis.template().delete("events:test-worker:owner");
         redis.destroy();
     }
 
@@ -91,6 +96,73 @@ class RedisStreamsTransportTest {
     }
 
     @Test
+    void failedIncrementIsRecoveredBeforeFollowingDecrement() throws Exception {
+        String topic = topic();
+        AtomicBoolean failFirstIncrement = new AtomicBoolean(true);
+        AtomicInteger projection = new AtomicInteger();
+        MessageHandler handler = handler(topic, "ordered-counter-group", payload -> {
+            int delta = Integer.parseInt(payload);
+            if (delta == 1 && failFirstIncrement.compareAndSet(true, false)) {
+                throw new IllegalStateException("transient projection failure");
+            }
+            projection.updateAndGet(current -> Math.max(0, current + delta));
+        });
+        RedisStreamConsumerLifecycle lifecycle = lifecycle(redis, List.of(handler), 5);
+
+        lifecycle.start();
+        try {
+            publisher.publish(topic, "post-12", "1");
+            publisher.publish(topic, "post-12", "-1");
+            await(() -> pending(topic, handler.groupId()) == 0 && !failFirstIncrement.get(),
+                    Duration.ofSeconds(5));
+        } finally {
+            lifecycle.stop();
+        }
+
+        assertEquals(0, projection.get(),
+                "a later decrement must not overtake a failed increment");
+    }
+
+    @Test
+    void restartRecoversFailedIncrementBeforeFollowingDecrement() throws Exception {
+        String topic = topic();
+        AtomicBoolean blockFirstIncrement = new AtomicBoolean(true);
+        AtomicInteger projection = new AtomicInteger();
+        CountDownLatch firstAttemptStarted = new CountDownLatch(1);
+        CountDownLatch blockUntilInterrupted = new CountDownLatch(1);
+        MessageHandler handler = handler(topic, "restart-counter-group", payload -> {
+            int delta = Integer.parseInt(payload);
+            if (delta == 1 && blockFirstIncrement.compareAndSet(true, false)) {
+                firstAttemptStarted.countDown();
+                blockUntilInterrupted.await();
+            }
+            projection.updateAndGet(current -> Math.max(0, current + delta));
+        });
+        RedisStreamConsumerLifecycle first = lifecycle(redis, List.of(handler), 5);
+        RedisStreamConsumerLifecycle restarted = lifecycle(redis, List.of(handler), 5);
+
+        first.start();
+        try {
+            publisher.publish(topic, "post-12", "1");
+            publisher.publish(topic, "post-12", "-1");
+            assertTrue(firstAttemptStarted.await(5, TimeUnit.SECONDS));
+        } finally {
+            first.stop();
+        }
+
+        restarted.start();
+        try {
+            await(() -> projection.get() == 0
+                            && pending(topic, handler.groupId()) == 0,
+                    Duration.ofSeconds(5));
+        } finally {
+            restarted.stop();
+        }
+
+        assertEquals(0, projection.get());
+    }
+
+    @Test
     void poisonMessageIsAcknowledgedOnlyAfterDeadLetterWriteSucceeds() throws Exception {
         String topic = topic();
         MessageHandler handler = handler(topic, "dead-letter-group", payload -> {
@@ -137,11 +209,59 @@ class RedisStreamsTransportTest {
         assertEquals(0, redis.template().opsForStream().size(stream(topic) + ".DLT"));
     }
 
+    @Test
+    void secondStreamsWorkerProcessFailsFastWhileOwnershipIsHeld() {
+        String topic = topic();
+        MessageHandler firstHandler = handler(topic, "exclusive-group", payload -> { });
+        MessageHandler secondHandler = handler(topic, "exclusive-group", payload -> { });
+        RedisStreamConsumerLifecycle first = lifecycle(redis, List.of(firstHandler), 3);
+        RedisStreamConsumerLifecycle second = lifecycle(redis, List.of(secondHandler), 3);
+
+        first.start();
+        try {
+            IllegalStateException error = assertThrows(IllegalStateException.class, second::start);
+            assertTrue(error.getMessage().contains("already active"));
+        } finally {
+            second.stop();
+            first.stop();
+        }
+    }
+
+    @Test
+    void crashedWorkerOwnershipRequiresExplicitOperatorRecovery() {
+        String ownerKey = "events:test-worker:owner";
+        assertTrue(redis.acquireWorkerOwnership(ownerKey, "dead-worker"));
+        assertEquals(-1L, redis.template().getExpire(ownerKey),
+                "ownership must not expire into an unsafe automatic takeover");
+        String topic = topic();
+        RedisStreamConsumerLifecycle lifecycle = lifecycle(redis,
+                List.of(handler(topic, "manual-recovery-group", payload -> { })), 3);
+
+        assertThrows(IllegalStateException.class, lifecycle::start);
+        redis.template().delete(ownerKey);
+        lifecycle.start();
+        try {
+            assertTrue(lifecycle.isRunning());
+        } finally {
+            lifecycle.stop();
+        }
+    }
+
+    @Test
+    void onlyTheOwningTokenCanReleaseWorkerOwnership() {
+        String ownerKey = "events:test-worker:owner";
+        assertTrue(redis.acquireWorkerOwnership(ownerKey, "worker-a"));
+
+        assertFalse(redis.releaseWorkerOwnership(ownerKey, "worker-b"));
+        assertEquals("worker-a", redis.template().opsForValue().get(ownerKey));
+        assertTrue(redis.releaseWorkerOwnership(ownerKey, "worker-a"));
+    }
+
     private RedisStreamConsumerLifecycle lifecycle(EventRedisClient client,
                                                     List<MessageHandler> handlers,
                                                     int maxDeliveries) {
         RedisStreamSettings settings = new RedisStreamSettings(
-                "test-" + UUID.randomUUID(), 10, 25L, 40L,
+                "test-" + UUID.randomUUID(), "events:test-worker:owner", 10, 25L, 40L,
                 10L, 100L, maxDeliveries, 1000L);
         return new RedisStreamConsumerLifecycle(client, handlers, settings);
     }

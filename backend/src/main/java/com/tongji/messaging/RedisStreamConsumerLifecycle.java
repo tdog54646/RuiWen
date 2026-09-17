@@ -11,12 +11,20 @@ import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Runs one bounded Redis Streams worker per application consumer group. */
+/**
+ * Runs one bounded Redis Streams worker per application consumer group.
+ *
+ * <p>Phase 1 deliberately permits one active worker process. The non-expiring Redis owner key
+ * fails closed after a crash: an operator must verify the old process is dead before deleting the
+ * key. This avoids an expiring lease allowing an unfenced, paused handler to overlap a replacement
+ * process.</p>
+ */
 @Slf4j
 @Component
 @ConditionalOnProperty(name = "messaging.backend", havingValue = "redis", matchIfMissing = true)
@@ -27,6 +35,7 @@ public class RedisStreamConsumerLifecycle implements SmartLifecycle {
     private final RedisStreamSettings settings;
     private volatile boolean running;
     private volatile ExecutorService executor;
+    private volatile String ownerToken;
 
     public RedisStreamConsumerLifecycle(EventRedisClient redis,
                                         List<MessageHandler> handlers,
@@ -43,15 +52,36 @@ public class RedisStreamConsumerLifecycle implements SmartLifecycle {
         for (MessageHandler handler : handlers) {
             redis.ensureGroup(stream(handler), handler.groupId());
         }
-        AtomicInteger sequence = new AtomicInteger();
-        executor = Executors.newFixedThreadPool(Math.max(1, handlers.size()), runnable -> {
-            Thread thread = new Thread(runnable, "redis-stream-consumer-" + sequence.incrementAndGet());
-            thread.setDaemon(false);
-            return thread;
-        });
-        running = true;
-        for (MessageHandler handler : handlers) {
-            executor.submit(() -> run(handler));
+        String token = settings.consumerName() + "-" + UUID.randomUUID();
+        if (!redis.acquireWorkerOwnership(settings.workerOwnerKey(), token)) {
+            throw new IllegalStateException(
+                    "A Redis Streams worker process is already active; " +
+                            "only one active process is supported in this migration phase");
+        }
+        ownerToken = token;
+        try {
+            AtomicInteger sequence = new AtomicInteger();
+            executor = Executors.newFixedThreadPool(Math.max(1, handlers.size()), runnable -> {
+                Thread thread = new Thread(runnable,
+                        "redis-stream-consumer-" + sequence.incrementAndGet());
+                thread.setDaemon(false);
+                return thread;
+            });
+            running = true;
+            for (MessageHandler handler : handlers) {
+                executor.submit(() -> run(handler));
+            }
+        } catch (RuntimeException | Error e) {
+            running = false;
+            ExecutorService current = executor;
+            executor = null;
+            if (stopWorkers(current)) {
+                releaseOwnership(token);
+            } else {
+                log.error("Retaining Redis Streams ownership key {} after worker startup failure",
+                        settings.workerOwnerKey());
+            }
+            throw e;
         }
     }
 
@@ -60,16 +90,12 @@ public class RedisStreamConsumerLifecycle implements SmartLifecycle {
         running = false;
         ExecutorService current = executor;
         executor = null;
-        if (current == null) return;
-        current.shutdownNow();
-        try {
-            if (!current.awaitTermination(settings.shutdownTimeoutMs(), TimeUnit.MILLISECONDS)) {
-                log.error("Redis stream consumers did not stop within {}ms",
-                        settings.shutdownTimeoutMs());
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            log.error("Interrupted while stopping Redis stream consumers", e);
+        boolean terminated = stopWorkers(current);
+        if (terminated) {
+            releaseOwnership(ownerToken);
+        } else {
+            log.error("Retaining Redis Streams ownership key {} because a worker may still be active",
+                    settings.workerOwnerKey());
         }
     }
 
@@ -101,13 +127,15 @@ public class RedisStreamConsumerLifecycle implements SmartLifecycle {
         long backoffMs = settings.retryBackoffMs();
         while (running) {
             try {
-                recoverPending(handler);
+                if (recoverOldestPending(handler)) {
+                    backoffMs = settings.retryBackoffMs();
+                    continue;
+                }
                 if (!running) break;
                 for (MapRecord<String, String, String> record : redis.readNew(
                         stream(handler), handler.groupId(), consumerName(handler),
                         settings.batchSize(), Duration.ofMillis(settings.blockMs()))) {
-                    process(handler, record);
-                    if (!running) break;
+                    if (!running || !process(handler, record)) break;
                 }
                 backoffMs = settings.retryBackoffMs();
             } catch (RuntimeException e) {
@@ -121,27 +149,35 @@ public class RedisStreamConsumerLifecycle implements SmartLifecycle {
         }
     }
 
-    private void recoverPending(MessageHandler handler) {
+    private boolean recoverOldestPending(MessageHandler handler) {
         String stream = stream(handler);
-        for (PendingMessage pending : redis.pending(stream, handler.groupId(), settings.batchSize())) {
-            if (!running || pending.getElapsedTimeSinceLastDelivery()
-                    .compareTo(Duration.ofMillis(settings.claimIdleMs())) < 0) {
-                continue;
-            }
-            List<MapRecord<String, String, String>> claimed = redis.claim(
-                    stream, handler.groupId(), consumerName(handler),
-                    Duration.ofMillis(settings.claimIdleMs()), pending.getId());
-            for (MapRecord<String, String, String> record : claimed) {
-                if (pending.getTotalDeliveryCount() >= settings.maxDeliveries()) {
-                    deadLetter(handler, record, pending.getTotalDeliveryCount());
-                } else {
-                    process(handler, record);
-                }
-            }
+        var pendingMessages = redis.pending(stream, handler.groupId(), 1);
+        var iterator = pendingMessages.iterator();
+        if (!iterator.hasNext()) return false;
+
+        PendingMessage pending = iterator.next();
+        Duration claimIdle = Duration.ofMillis(settings.claimIdleMs());
+        if (!running) return true;
+        if (pending.getElapsedTimeSinceLastDelivery().compareTo(claimIdle) < 0) {
+            sleep(Math.min(settings.retryBackoffMs(), settings.claimIdleMs()));
+            return true;
         }
+        List<MapRecord<String, String, String>> claimed = redis.claim(
+                stream, handler.groupId(), consumerName(handler), claimIdle, pending.getId());
+        if (claimed.isEmpty()) {
+            sleep(settings.retryBackoffMs());
+            return true;
+        }
+        MapRecord<String, String, String> record = claimed.getFirst();
+        if (pending.getTotalDeliveryCount() >= settings.maxDeliveries()) {
+            deadLetter(handler, record, pending.getTotalDeliveryCount());
+        } else {
+            process(handler, record);
+        }
+        return true;
     }
 
-    private void process(MessageHandler handler, MapRecord<String, String, String> record) {
+    private boolean process(MessageHandler handler, MapRecord<String, String, String> record) {
         String payload = record.getValue().get("payload");
         try {
             if (payload == null) {
@@ -149,9 +185,11 @@ public class RedisStreamConsumerLifecycle implements SmartLifecycle {
             }
             handler.handle(payload);
             redis.acknowledge(stream(handler), handler.groupId(), record.getId());
+            return true;
         } catch (Exception e) {
             log.warn("Message handling failed and remains pending: topic={} group={} id={}",
                     handler.topic(), handler.groupId(), record.getId(), e);
+            return false;
         }
     }
 
@@ -176,6 +214,33 @@ public class RedisStreamConsumerLifecycle implements SmartLifecycle {
 
     private String consumerName(MessageHandler handler) {
         return settings.consumerName() + "-" + handler.groupId();
+    }
+
+    private void releaseOwnership(String token) {
+        if (token == null) return;
+        if (!redis.releaseWorkerOwnership(settings.workerOwnerKey(), token)) {
+            log.error("Redis Streams ownership key {} was not owned by this process during release",
+                    settings.workerOwnerKey());
+        }
+        if (token.equals(ownerToken)) ownerToken = null;
+    }
+
+    private boolean stopWorkers(ExecutorService workers) {
+        if (workers == null) return true;
+        workers.shutdownNow();
+        try {
+            boolean terminated = workers.awaitTermination(
+                    settings.shutdownTimeoutMs(), TimeUnit.MILLISECONDS);
+            if (!terminated) {
+                log.error("Redis stream consumers did not stop within {}ms",
+                        settings.shutdownTimeoutMs());
+            }
+            return terminated;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.error("Interrupted while stopping Redis stream consumers", e);
+            return false;
+        }
     }
 
     private static String stream(MessageHandler handler) {
