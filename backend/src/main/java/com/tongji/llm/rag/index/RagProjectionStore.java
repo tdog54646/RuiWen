@@ -62,6 +62,13 @@ public class RagProjectionStore {
         jdbc.update("UPDATE rag_index_state SET active_version=? WHERE post_id=?", version, row.getId());
         jdbc.update("DELETE FROM rag_chunks WHERE post_id=? AND version<>?", row.getId(), version);
     }
+    /** Called only while holding the post's state lock. Locks the current source before event deletion. */
+    public boolean sourceStillEligible(long id) {
+        List<Boolean> rows = jdbc.query("SELECT status,visible FROM know_posts WHERE id=? FOR UPDATE",
+                (rs, n) -> "published".equals(rs.getString(1))
+                        && Set.of("public", "private", "followers", "school", "unlisted").contains(Objects.toString(rs.getString(2), "")), id);
+        return !rows.isEmpty() && rows.getFirst();
+    }
     public void invalidate(long id) {
         jdbc.update("UPDATE rag_index_state SET active_version=NULL WHERE post_id=?", id);
         jdbc.update("DELETE FROM rag_chunks WHERE post_id=?", id);

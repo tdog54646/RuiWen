@@ -41,6 +41,33 @@ class RagProjectionIntegrationTest {
             store.activate(source,version,List.of(new RagProjectionStore.Chunk(point,0,body))); return point;
         });
     }
+    @Test void delayedDeleteAfterRebuildPreservesCurrentActiveVersionButAdminCanForceDelete() throws Exception {
+        publish("previous version");
+        String current = publish("rebuilt current version");
+        var qdrant = org.mockito.Mockito.mock(QdrantClient.class);
+        var rag = new RagIndexService(qdrant, store,
+                org.mockito.Mockito.mock(com.tongji.knowpost.mapper.KnowPostMapper.class),
+                org.mockito.Mockito.mock(com.tongji.storage.OssStorageService.class),
+                org.mockito.Mockito.mock(com.tongji.llm.rag.chunk.SemanticChunker.class),
+                org.mockito.Mockito.mock(org.springframework.ai.embedding.EmbeddingModel.class));
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var consumer = new com.tongji.search.outbox.CanalOutboxConsumerSearch(json,
+                org.mockito.Mockito.mock(com.tongji.search.index.SearchIndexService.class), rag);
+        String payload = json.writeValueAsString(java.util.Map.of("entity", "knowpost", "op", "delete", "id", ID));
+        consumer.handle(json.writeValueAsString(java.util.Map.of("table", "outbox", "type", "INSERT",
+                "data", List.of(java.util.Map.of("payload", payload)))));
+        assertEquals(List.of(current), store.authorized(List.of(current), null).stream().map(com.tongji.llm.rag.model.RetrievalChunk::getChunkId).toList());
+        org.mockito.Mockito.verify(qdrant, org.mockito.Mockito.never()).deleteIds(org.mockito.ArgumentMatchers.anyList());
+        rag.deletePostChunks(ID);
+        assertTrue(store.authorized(List.of(current), null).isEmpty());
+        org.mockito.Mockito.verify(qdrant).deleteIds(List.of(current));
+        String genuinelyDeleted = publish("later deleted version");
+        jdbc.update("UPDATE know_posts SET status='deleted' WHERE id=?", ID);
+        consumer.handle(json.writeValueAsString(java.util.Map.of("table", "outbox", "type", "INSERT",
+                "data", List.of(java.util.Map.of("payload", payload)))));
+        assertTrue(store.pointIds(ID).isEmpty());
+        org.mockito.Mockito.verify(qdrant).deleteIds(List.of(genuinelyDeleted));
+    }
     @Test void sourceUrlCaseChangeCannotActivateStaleFetchedContent() {
         jdbc.update("UPDATE know_posts SET content_url='http://test/CONTENT' WHERE id=?",ID);
         assertThrows(IllegalStateException.class, () -> publish("old URL bytes"));

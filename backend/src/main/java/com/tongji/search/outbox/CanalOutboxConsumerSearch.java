@@ -16,7 +16,7 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 
 /**
- * 搜索索引的 Outbox 消费者：监听 canal-outbox，驱动 ES 索引的增量更新。
+ * 搜索索引的 Outbox 消费者：监听 canal-outbox，驱动 MySQL/Qdrant 投影的增量更新。
  * 仅处理 entity=knowpost 的 upsert 与软删。
  */
 @Service
@@ -86,10 +86,10 @@ public class CanalOutboxConsumerSearch implements MessageHandler {
                     throw new IllegalArgumentException("knowpost outbox payload 字段不完整");
                 }
 
-                // 软删与 upsert，均覆盖同一文档 ID；RAG 先删旧切片再按当前 DB 状态重建。
+                // Events can arrive late: reconcile deletes against current source state before invalidation.
                 if (isDeleteOperation(op)) {
                     indexService.softDeleteKnowPost(id);
-                    ragIndexService.deletePostChunks(id);
+                    ragIndexService.reconcileDeletedPost(id);
                 } else {
                     indexService.upsertKnowPost(id);
                     ragIndexService.rebuildSinglePost(id);

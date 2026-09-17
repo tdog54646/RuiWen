@@ -26,7 +26,7 @@ RELEASES_DIR = Path(os.getenv("RELEASES_DIR", str(APP_DIR / "releases")))
 LOCK_FILE = Path(os.getenv("DEPLOY_LOCK_FILE", "/tmp/ruiwen-deploy.lock"))
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(4 * 1024 * 1024 * 1024)))
 SIGNATURE_TTL_SECONDS = int(os.getenv("SIGNATURE_TTL_SECONDS", "600"))
-DEPLOY_SERVICES = os.getenv("DEPLOY_SERVICES", "backend frontend nginx").split()
+DEPLOY_SERVICES = os.getenv("DEPLOY_SERVICES", "legacy-backend backend frontend nginx").split()
 KEEP_RELEASES = int(os.getenv("KEEP_RELEASES", "3"))
 TAG_RE = re.compile(r"^[0-9A-Za-z._-]{1,80}$")
 

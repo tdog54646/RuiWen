@@ -3,16 +3,13 @@ package com.tongji.search.index;
 import com.tongji.knowpost.mapper.KnowPostMapper;
 import com.tongji.knowpost.model.KnowPostDetailRow;
 import com.tongji.llm.rag.index.RagIndexService;
-import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import java.nio.charset.StandardCharsets;
 
 /** Controlled body projection for the Go search service. Source rows remain the authority for metadata and ACL. */
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class SearchIndexService {
@@ -22,19 +19,6 @@ public class SearchIndexService {
     private static RestTemplate buildHttp() {
         var f = new org.springframework.http.client.SimpleClientHttpRequestFactory();
         f.setConnectTimeout(3000); f.setReadTimeout(5000); return new RestTemplate(f);
-    }
-    @PostConstruct public void ensureBackfill() {
-        // Reconcile every public source on startup; a previous partial backfill must not suppress retries.
-        int offset = 0;
-        while (true) {
-            var rows = knowPostMapper.listFeedPublic(500, offset);
-            if (rows == null || rows.isEmpty()) break;
-            for (var row : rows) {
-                try { upsertKnowPost(row.getId()); }
-                catch (RuntimeException e) { log.error("Search body backfill failed for post {}", row.getId(), e); }
-            }
-            offset += rows.size();
-        }
     }
     public void upsertKnowPost(long id) {
         KnowPostDetailRow row = knowPostMapper.findDetailById(id);

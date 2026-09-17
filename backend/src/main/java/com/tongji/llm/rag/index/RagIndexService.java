@@ -72,6 +72,17 @@ public class RagIndexService {
         cleanup(obsolete);
         return count;
     }
+    /** Outbox deletion is a reconciliation hint, not permission to delete a newer published generation. */
+    public void reconcileDeletedPost(long id) {
+        List<String> ids = projections.withPostLock(id, () -> {
+            if (projections.sourceStillEligible(id)) return List.<String>of();
+            List<String> old = projections.pointIds(id);
+            projections.invalidate(id);
+            return old;
+        });
+        cleanup(ids);
+    }
+    /** Explicit administrator force-delete; event consumers must use reconcileDeletedPost. */
     public void deletePostChunks(long id) {
         List<String> ids = projections.withPostLock(id, () -> {
             List<String> old = projections.pointIds(id); projections.invalidate(id); return old;

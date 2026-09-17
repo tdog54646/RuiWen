@@ -8,7 +8,7 @@
 - Qdrant candidates contain IDs only. Content, title and access are loaded from current MySQL state by joining active version, source publication/visibility/owner and source fingerprints. Checks run again before reranking and before final result return. No indexed payload can grant access or supply stale text to a model.
 - Indexing holds an independent READ COMMITTED transaction and per-post state-row lock across embedding/vector writes, serializing the same post across Java instances. All point batches must succeed before SQL chunks/version activate. Activation locks/rechecks current source state. Failures roll back SQL and preserve the previous active version. A content-derived version includes the length-prefixed source snapshot, exact chunks and SQL generation, preventing delayed writes from an earlier timed-out attempt colliding with different content on a retry.
 - Binary comparisons on source URL, object key, ETag and title avoid case-insensitive database collation accepting an obsolete source snapshot. Fetched bytes are verified against SHA256 when present.
-- SearchIndexService writes guarded public-body projections to `search_documents`; no fallback description is falsely stored as fetched body. Delayed deletes cannot remove a republished source's projection. Startup reconciles public posts. Admin single/full rebuild also populates search_documents; full rebuild progress and existing DTOs remain compatible.
+- SearchIndexService writes guarded public-body projections to `search_documents`; no fallback description is falsely stored as fetched body. Delayed deletes cannot remove a republished source's projection. No automatic OSS scan runs during startup. Admin single/full rebuild explicitly populates search_documents; full rebuild progress and existing DTOs remain compatible.
 - Admin stats report active/current SQL chunks and explicitly check Qdrant availability; backend failure cannot masquerade as successful zero statistics. The legacy migrate endpoint now initializes/validates the collection; full rebuild re-embeds source posts.
 - Startup reporter checks Qdrant and conditionally reports Kafka or Event Redis according to messaging.backend.
 
@@ -54,6 +54,14 @@ MySQL fixtures use IDs 920001/920002 and remove only those rows. Qdrant integrat
 - Literal LIKE scans are intentional and have neither tokenization nor BM25 relevance. Legacy evaluation weights are compatibility-only.
 - Long embedding/index writes hold one MySQL connection and the per-post state-row lock. Source edits remain unlocked until the final activation check. Throughput is bounded by the datasource pool and configured external model latency.
 - A failed/timed-out staged vector batch or failed post-commit cleanup can leave inactive points in Qdrant. Current MySQL state always rejects them, but accumulated orphan vectors can lower vector recall within the bounded candidate window and consume disk. This phase does not add a durable orphan sweeper.
-- Full rebuild progress remains per-process memory, as before. Restarts require restarting a rebuild; startup body backfill logs individual failures and admin rebuild can retry them.
+- Full rebuild progress remains per-process memory, as before. Restarts require restarting a rebuild; admin rebuild reports individual failures and can be retried.
 - SHA256 is checked when available. Legacy source rows without a content hash rely on URL/ETag snapshot consistency; in-place external object mutation without metadata change cannot be detected solely from MySQL.
 - No production datasource, volume or existing ES data was changed.
+
+## Review follow-up — delayed deletion and bounded startup
+
+- Outbox delete now calls `reconcileDeletedPost`, which takes the per-post state lock, locks/reads the current source row, and retains the active generation if the post is currently published with an eligible visibility. The explicit admin `deletePostChunks` still force-deletes. Actual deleted/unpublished sources still invalidate and clean their vectors.
+- `/tmp/task2-red-stale-delete.log`: real MySQL regression published two generations, delivered an old delete through the actual CanalOutboxConsumerSearch and observed the current candidate disappear (expected UUID list, got empty).
+- `/tmp/task2-green-stale-delete.log`: the same workflow now preserves the rebuilt version, verifies admin force deletion remains functional, and checks genuine source deletion still removes the projection. Consumer routing, admin backfill, and failed-write regressions included.
+- Removed SearchIndexService's synchronous `@PostConstruct` full-body scan. Startup does not fetch every historical OSS body; explicit admin rebuild and normal event updates are the supported population paths.
+- Go requires a non-null matching content hash before body matches; historical null-hash sources remain title/description-only in public search until their source fingerprint is populated.

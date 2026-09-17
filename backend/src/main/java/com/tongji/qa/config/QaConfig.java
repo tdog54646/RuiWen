@@ -3,6 +3,7 @@ package com.tongji.qa.config;
 import com.tongji.qa.event.QaTopics;
 import org.apache.kafka.common.config.TopicConfig;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
@@ -20,6 +21,7 @@ public class QaConfig {
      * broker 允许 auto.create 时，应用启动即创建。
      */
     @Bean
+    @ConditionalOnProperty(name = "messaging.backend", havingValue = "kafka")
     public org.apache.kafka.clients.admin.NewTopic qaMemoryUpdateTopic() {
         return TopicBuilder.name(QaTopics.MEMORY_UPDATE)
                 .partitions(3)

@@ -82,14 +82,14 @@ spring:
         options:
           model: ${OPENAI_EMBEDDING_MODEL:text-embedding-v4} # 向量模型
           dimensions: ${OPENAI_EMBEDDING_DIMENSIONS:1536}
-    vectorstore:
-      elasticsearch:
-        # RAG 索引由 RagIndexManager 以版本化 mapping 创建；禁止 Spring AI 抢先创建默认 Standard Analyzer 索引。
-        initialize-schema: ${VECTORSTORE_INITIALIZE_SCHEMA:false}
-        index-name: ${VECTORSTORE_INDEX_NAME:ruiwen-ai-read}
-        dimensions: ${OPENAI_EMBEDDING_DIMENSIONS:1536} # 一定要和上面的 dimensions 一致，不然会报错
-  elasticsearch:
-    uris: ${ELASTICSEARCH_URIS:http://localhost:9201}
+
+
+messaging:
+  backend: ${MESSAGE_BROKER:redis}
+  redis:
+    host: ${EVENT_REDIS_HOST:${spring.data.redis.host}}
+    port: ${EVENT_REDIS_PORT:${spring.data.redis.port}}
+    password: ${EVENT_REDIS_PASSWORD:${spring.data.redis.password:}}
 
 canal:
   enabled: ${CANAL_ENABLED:true}
@@ -212,14 +212,12 @@ code:
 # 对应 RagProperties 中的字段
 # ---------------------------------------------------------------------------
 rag:
+  qdrant:
+    url: ${QDRANT_URL:http://localhost:6333}
+    api-key: ${QDRANT_API_KEY:}
+    collection: ${QDRANT_COLLECTION:ruiwen_chunks_v1}
   index:
-    # 线上读写永远访问稳定别名；升级时先构建物理版本索引，再原子切换别名。
-    alias: ${RAG_INDEX_ALIAS:ruiwen-ai-read}
-    legacy-name: ${RAG_INDEX_LEGACY_NAME:ruiwen-ai-index}
-    version: ${RAG_INDEX_VERSION:2}
     dimensions: ${OPENAI_EMBEDDING_DIMENSIONS:1536}
-    analyzer: ${RAG_INDEX_ANALYZER:ik_max_word}
-    search-analyzer: ${RAG_INDEX_SEARCH_ANALYZER:ik_smart}
   chunk:
     size: 500          # 每个 Chunk 的最大 token 数
     overlap: 50        # 相邻 Chunk 之间的重叠 token 数
@@ -233,12 +231,6 @@ rag:
     top-k: ${RAG_RETRIEVAL_TOP_K:20}                  # 当前 281 文档实测 20 与 40 的 Recall@20 无收益差异
     knn-candidates: ${RAG_KNN_CANDIDATES:50}          # 50 与 100 质量完全一致，取更小候选池降低 HNSW 开销
     min-score: ${RAG_RRF_MIN_SCORE:0.0}               # 这是 RRF 分数，不是 0~1 相似度；默认不做错误阈值过滤
-    title-boost: ${RAG_BM25_TITLE_BOOST:1.0}
-    phrase-boost: ${RAG_BM25_PHRASE_BOOST:0.0}
-    phrase-slop: ${RAG_BM25_PHRASE_SLOP:0}
-    minimum-should-match: ${RAG_BM25_MINIMUM_SHOULD_MATCH:1}
-    query-type: ${RAG_BM25_QUERY_TYPE:best_fields}
-    fuzziness: ${RAG_BM25_FUZZINESS:NONE}
     diversity-enabled: ${RAG_CONTEXT_DIVERSITY_ENABLED:true}
     near-duplicate-threshold: ${RAG_NEAR_DUPLICATE_THRESHOLD:0.65}
   rrf:

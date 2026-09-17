@@ -28,7 +28,7 @@ Publish ideas for others to discover, keep private notes searchable only by you,
 > [!NOTE]
 > The product name is **Line**. The repository path, Java application name, database name, Docker images, and some index names still use `RuiWen` or `ruiwen` for compatibility with existing data and deployments.
 
-![Line architecture](./docs/line-architecture.png)
+> Migration in progress: Go owns keyword search and the HTTP entrypoint. The remaining API, RAG workers and Canal bridge still run in Java behind the Go proxy. Elasticsearch has been removed; Redis Streams is the default broker, and Kafka is optional. See the [architecture](./docs/superpowers/specs/2026-09-17-go-rag-architecture-design.md) and [implementation plan](./docs/superpowers/plans/2026-09-17-go-search-streams-phase1.md).
 
 ---
 
@@ -100,15 +100,11 @@ docker compose --env-file .env logs -f backend
 | Backend API | `http://localhost:8080` |
 | MySQL | `127.0.0.1:3306` |
 | Redis | `127.0.0.1:6379` |
-| Kafka | `127.0.0.1:9092` |
-| Elasticsearch | `http://127.0.0.1:9201` |
-| Kafka UI | `http://127.0.0.1:18080` |
+| Event Redis | `127.0.0.1:6380` |
+| Qdrant | `http://127.0.0.1:6333` |
+| Kafka / Kafka UI (optional profile) | `127.0.0.1:9092` / `127.0.0.1:18080` |
 
-Kafka UI is optional:
-
-```bash
-docker compose --env-file .env --profile tools up -d kafka-ui
-```
+For Kafka, set both `MESSAGE_BROKER=kafka` and `COMPOSE_PROFILES=kafka` before starting the stack. Keep `MESSAGE_BROKER=redis` and an empty `COMPOSE_PROFILES` for the default. Follow the [broker cutover procedure](./DEPLOY_DOCKER.md#switching-message-brokers) when moving existing data.
 
 ---
 
@@ -126,81 +122,53 @@ Public writing becomes community knowledge. Private writing remains user-scoped.
 
 ## How It Works
 
-### Product architecture
+### Current migration stage
 
 ```mermaid
 flowchart TB
-    User["Readers & writers"] --> Nginx["Nginx / HTTPS"]
-    Admin["Administrators"] --> Nginx
-
-    Nginx --> Frontend["Next.js web app"]
-    Nginx --> Backend["Spring Boot API"]
-    Nginx --> ASR["ASR WebSocket /ws/asr"]
-    ASR --> Backend
-
-    Backend --> MySQL[("MySQL")]
-    Backend --> Redis[("Redis")]
-    Backend --> Kafka[("Kafka")]
-    Backend --> ES[("Elasticsearch")]
-    Backend --> OSS["Aliyun OSS"]
-    Backend --> Chat["DeepSeek Chat"]
-    Backend --> Embedding["OpenAI-compatible embeddings"]
-    Backend --> Speech["DashScope ASR"]
-
-    MySQL --> Canal["Canal binlog"]
-    Canal --> Bridge["CanalKafkaBridge"]
-    Bridge --> Kafka
-    Kafka --> SearchConsumer["Search and RAG index consumer"]
-    Kafka --> CounterConsumer["Interaction counter consumer"]
-    Kafka --> MemoryConsumer["User-memory consumer"]
-    SearchConsumer --> ES
+    User[Browser] --> Nginx[Nginx]
+    Nginx --> Frontend[Next.js]
+    Nginx --> Go[Go API and proxy]
+    Frontend --> Go
+    Go -->|search and suggestions: LIKE| MySQL[(MySQL)]
+    Go -->|remaining REST, SSE, WebSocket| Java[Legacy Java modules]
+    Java --> MySQL
+    Java --> Redis[(Cache and interaction Redis)]
+    Java --> Qdrant[(Qdrant vectors)]
+    Java --> Providers[OSS, chat, embeddings, ASR]
+    MySQL -->|outbox binlog| Canal
+    Canal --> Bridge[Java CDC bridge]
+    Bridge --> Events[Redis Streams by default / Kafka optional]
+    Events --> Workers[Java event consumers]
+    Workers --> MySQL
+    Workers --> Qdrant
 ```
 
-The application core is self-hosted: frontend, backend, data stores, cache, message broker, search engine, change-data capture, and reverse proxy all run in the Compose stack. Chat, embedding, speech, and object-storage providers are configured through environment variables.
+The target is a modular Go application with separate API and worker processes. This first executable stage keeps existing business routes available while moving search and replacing the middleware. It is not yet a complete Java-to-Go rewrite.
 
 ### From Markdown to searchable knowledge
 
-```mermaid
-flowchart LR
-    Publish["Publish or update a post"] --> DB["MySQL metadata + outbox"]
-    DB --> Canal["Canal captures the row change"]
-    Canal --> Topic["Kafka: canal-outbox"]
-    Topic --> Search["Full-text index"]
-    Topic --> RAG["RAG chunk index"]
-    RAG --> Chunk["Structure-aware Markdown chunks"]
-    Chunk --> Embed["Embedding model"]
-    Embed --> ES["Elasticsearch"]
-```
+A post transaction updates MySQL and its outbox. Canal forwards committed changes to the configured broker. Consumers build a MySQL text projection (`search_documents`) and Qdrant vector points with versioned chunks (`rag_chunks`, `rag_index_state`). Embeddings are written before activating a new chunk version; a failed build cannot activate a partial index.
 
-Indexing is incremental:
-
-- New or updated posts refresh the full-text document and replace their previous RAG chunks.
-- Deleted posts are soft-deleted from search and removed from the RAG index.
-- Administrators can inspect index statistics and rebuild one post or the complete index.
+Public search uses parameterized `LIKE` on title, description and a current body projection. `%`, `_` and the escape character are treated literally. Results require current `published` and `public` status, use tag filters and stable publish-time/ID pagination. LIKE is substring matching without Chinese segmentation or relevance ranking; large collections need measured latency and query limits.
 
 ### From a question to a streamed answer
 
 ```mermaid
 flowchart LR
-    Question["Question"] --> Access["User + scope filter"]
-    Access --> Vector["KNN vector search"]
-    Access --> BM25["BM25 keyword search"]
-    Vector --> RRF["Reciprocal Rank Fusion"]
-    BM25 --> RRF
-    RRF --> Rerank["Optional reranker"]
-    Rerank --> Prompt["Memory + history + retrieved knowledge"]
-    Prompt --> LLM["DeepSeek streaming generation"]
-    LLM --> SSE["SSE response"]
+    Question[Question and user scope] --> Vector[Qdrant vector candidates]
+    Question --> Keyword[MySQL LIKE chunk candidates]
+    Vector --> Verify[Current MySQL permission and active-version check]
+    Keyword --> Verify
+    Verify --> RRF[Reciprocal Rank Fusion]
+    RRF --> Rerank[Optional reranker]
+    Rerank --> LLM[Conversation history, memory and chat model]
+    LLM --> SSE[SSE through Go and Nginx]
 ```
 
-The retrieval filter is applied during search, not after results are returned:
+For `all`, retrieval includes public posts plus the current user's non-public posts. For `private`, it includes only that user's non-public posts. Candidate content is checked against current MySQL publication, ownership, visibility and content-version state before being sent to reranking or answer generation. Stale vector metadata must not grant access.
 
-| Scope | Retrievable content |
-| --- | --- |
-| `all` | Public posts plus non-public posts created by the current user |
-| `private` | Only non-public posts created by the current user |
-
-This keeps another user's private content outside the candidate result set.
+Existing installations must run the additive SQL migration and rebuild projections before body search and RAG have full historical coverage. See [upgrade instructions](./DEPLOY_DOCKER.md#upgrading-an-existing-installation).
 
 ---
 
@@ -210,10 +178,10 @@ This keeps another user's private content outside the candidate result set.
 | --- | --- |
 | Markdown authoring | Monaco Editor, GFM, syntax highlighting, drafts, publishing, editing, pinning, soft deletion, content fingerprints, PDF export, and AI-generated descriptions |
 | Community | Public feed, profiles, following and followers, likes, favorites, interaction counts, and popularity rankings |
-| Search | Elasticsearch full-text search, IK Chinese analysis, tag filters, suggestions, and cursor pagination |
-| Private RAG | Structure-aware chunking, KNN vector search, BM25, RRF fusion, optional reranking, and query-time user isolation |
+| Search | Go API, MySQL LIKE, tag filters, suggestions, and cursor pagination |
+| Private RAG | Structure-aware chunking, Qdrant vector search, MySQL LIKE candidates, RRF fusion, optional reranking, and query-time user isolation |
 | AI conversations | Multi-turn chat, SSE streaming, saved conversations and messages, conversation rename/delete, retrieval context, and recent-history prompts |
-| User memory | Manual memory management and AI summaries generated asynchronously from recent conversations through Kafka |
+| User memory | Manual memory management and AI summaries generated asynchronously from recent conversations through Redis Streams or Kafka |
 | Voice input | JWT-authenticated WebSocket relay to DashScope real-time ASR |
 | Authentication | Email or phone registration, verification codes, password reset, JWT refresh, Google sign-in, and login auditing |
 | Administration | User, role, post, visibility, conversation, memory, registration, settings, audit, and RAG-index management |
@@ -226,11 +194,11 @@ This keeps another user's private content outside the candidate result set.
 | Layer | Technologies |
 | --- | --- |
 | Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS 4, Radix UI, Monaco Editor, Framer Motion |
-| Backend | Java 21, Spring Boot 3.2, Spring Security, Spring AI, MyBatis, Maven |
+| Backend | Go HTTP entrypoint and search; transitional Java 21 / Spring Boot 3.2 modules |
 | AI | DeepSeek Chat, OpenAI-compatible embeddings, optional reranker, DashScope real-time ASR |
-| Search and RAG | Elasticsearch 9, IK analysis, KNN, BM25, RRF |
+| Search and RAG | MySQL LIKE, Qdrant, RRF |
 | Data and cache | MySQL 8, Redis 7, Caffeine, Redisson |
-| Async pipeline | Kafka, Canal, transactional outbox |
+| Async pipeline | Canal, Redis Streams (default), Kafka (optional), transactional outbox |
 | File storage | Aliyun OSS with presigned uploads |
 | Deployment | Docker, Docker Compose, Nginx, HMAC deployment hook |
 
@@ -240,7 +208,8 @@ This keeps another user's private content outside the candidate result set.
 
 ```text
 .
-├── backend/                         # Spring Boot backend
+├── backend-go/                      # Go search API, legacy adapter and streaming proxy
+├── backend/                         # Transitional Spring Boot modules
 │   ├── Dockerfile
 │   ├── pom.xml
 │   └── src/main/
@@ -255,7 +224,7 @@ This keeps another user's private content outside the candidate result set.
 │       │   ├── profile/             # User profiles
 │       │   ├── qa/                  # Conversations and user memory
 │       │   ├── relation/            # Follow graph and outbox
-│       │   ├── search/              # Full-text search and index sync
+│       │   ├── search/              # MySQL text projection and index sync
 │       │   └── storage/             # OSS presigned uploads
 │       └── resources/
 │           ├── application.yml
@@ -269,7 +238,6 @@ This keeps another user's private content outside the candidate result set.
 │   └── public/                      # Static and brand assets
 ├── deploy/
 │   ├── canal/                       # Canal configuration
-│   ├── elasticsearch/               # Elasticsearch IK plugin and dictionaries
 │   ├── hook/                        # Automated deployment hook
 │   ├── mysql/                       # Schema and migration SQL
 │   ├── nginx/                       # HTTPS, API, and WebSocket proxy
@@ -291,23 +259,31 @@ This keeps another user's private content outside the candidate result set.
 
 ```bash
 cp .env.example .env
-docker compose --env-file .env up -d mysql redis kafka elasticsearch canal
+docker compose --env-file .env up -d mysql redis redis-events qdrant canal
 ```
 
-### Start the backend
+### Start the Java modules and Go API
 
-The backend's original default port is `58080`. Use `8080` locally to match the frontend and Docker configuration:
+Export connection and provider variables from your environment or IDE configuration; Maven and Go do not automatically load the root `.env` file. Use separate ports for the two processes:
 
 ```bash
+# Terminal 1: use the configured MySQL/Redis passwords from your .env.
 cd backend
-SERVER_PORT=8080 mvn spring-boot:run
+SERVER_PORT=58080 EVENT_REDIS_PORT=6380 MESSAGE_BROKER=redis mvn spring-boot:run
 ```
-
-Maven does not automatically load AI, OSS, or ASR secrets from the root `.env` file. Export the required variables in your shell or add them to your IDE run configuration.
 
 ```bash
-curl http://localhost:8080/actuator/health
+# Terminal 2: MYSQL_DSN must contain your actual MySQL connection settings.
+cd backend-go
+LISTEN_ADDR=:8080 LEGACY_BACKEND_URL=http://localhost:58080 go run ./cmd/api
 ```
+
+```bash
+curl http://localhost:8080/healthz
+curl http://localhost:8080/readyz
+```
+
+`/healthz` checks the Go process; `/readyz` checks its MySQL and Java dependencies. Search requests require the same Bearer token as before.
 
 ### Start the frontend
 
@@ -334,9 +310,9 @@ Open `http://localhost:3000`.
 | `OPENAI_BASE_URL` | Embedding API endpoint |
 | `OPENAI_EMBEDDING_MODEL` | Embedding model name |
 | `OPENAI_EMBEDDING_DIMENSIONS` | Embedding vector dimensions |
-| `VECTORSTORE_INDEX_NAME` | Elasticsearch vector index |
+| `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` | Vector store endpoint and collection |
 
-`OPENAI_EMBEDDING_DIMENSIONS` must match the Elasticsearch vector index mapping. Rebuild the vector index after changing the embedding model or its dimensions.
+`OPENAI_EMBEDDING_DIMENSIONS` must match the Qdrant collection. Changing the embedding model or dimensions requires a new collection and an explicit rebuild; do not reuse incompatible vectors.
 
 ### Data and middleware
 
@@ -344,8 +320,10 @@ Open `http://localhost:3000`.
 | --- | --- |
 | `SPRING_DATASOURCE_URL`, `DB_USERNAME`, `DB_PASSWORD` | MySQL connection |
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Redis connection |
-| `KAFKA_BOOTSTRAP_SERVERS` | Kafka brokers |
-| `ELASTICSEARCH_URIS` | Elasticsearch endpoint |
+| `MESSAGE_BROKER` | `redis` (default) or `kafka` |
+| `EVENT_REDIS_HOST`, `EVENT_REDIS_PORT`, `EVENT_REDIS_PASSWORD` | Independent event Redis connection |
+| `KAFKA_BOOTSTRAP_SERVERS` | Kafka brokers when selected |
+| `MYSQL_DSN`, `LEGACY_BACKEND_URL`, `LISTEN_ADDR` | Go runtime settings |
 | `CANAL_ENABLED`, `CANAL_HOST`, `CANAL_DESTINATION` | Canal synchronization |
 
 The Canal username, password, destination, and filter must agree across the application configuration, Canal instance configuration, and MySQL initialization.
@@ -384,7 +362,7 @@ Replace these keys and distribute the production pair securely.
 | `/app/posts/create` | Markdown authoring |
 | `/app/posts/[id]` | Post details |
 | `/app/qa` | RAG chat and user memory |
-| `/app/search` | Full-text search |
+| `/app/search` | Keyword search |
 | `/app/leaderboard` | Rankings |
 | `/app/profile` | Current-user profile |
 | `/app/profile/[userId]` | Public user profile |
@@ -417,13 +395,24 @@ Public feeds, public post details, public PDF exports, leaderboards, and selecte
 
 ## Testing and Builds
 
-Backend:
+Go:
+
+```bash
+cd backend-go
+go test -race ./...
+go vet ./...
+go build ./cmd/api
+```
+
+Java modules (offline suite excludes existing external SMS/Redis verification tests):
 
 ```bash
 cd backend
-mvn test
-mvn clean package
+mvn '-Dtest=!GuoYangCodeSenderTest,!ClearEntityCountsVerificationTest' test
+mvn -DskipTests package
 ```
+
+Tests that explicitly require a live MySQL, Qdrant or event Redis are opt-in; consult the test class configuration before enabling them. Never point integration fixtures at a production database.
 
 Frontend:
 
@@ -458,7 +447,7 @@ dist/docker-release/ruiwen-20260716/
 dist/docker-release/ruiwen-release-20260716.tgz
 ```
 
-Release bundles contain the frontend and backend Docker images plus runtime configuration. They exclude `.env`, `.env.docker`, `.env.deploy`, and other secret files.
+Release bundles contain frontend, Go API and Java module images plus runtime configuration. Infrastructure images are pulled separately; preload them for a fully offline deployment. They exclude `.env`, `.env.docker`, `.env.deploy`, and other secret files.
 
 ### Deploy through the signed hook
 
@@ -481,10 +470,10 @@ Inspect the pipeline in order:
 ```text
 MySQL outbox
   -> Canal
-  -> CanalKafkaBridge
-  -> Kafka canal-outbox
-  -> search-index-consumer
-  -> Elasticsearch full-text and RAG indexes
+  -> CDC bridge
+  -> Redis events:canal-outbox (or Kafka canal-outbox)
+  -> independent consumer groups
+  -> MySQL projections and Qdrant
 ```
 
 Also verify:
@@ -492,12 +481,14 @@ Also verify:
 - The post status is `published`.
 - The backend container can access the post's Markdown `contentUrl`.
 - Canal credentials, instance name, and filter are consistent.
-- The Kafka consumer is not continuously retrying or writing to `canal-outbox.DLT`.
-- The embedding response dimensions match the vector index.
+- The relevant consumer group has no stuck pending entries or dead-letter backlog. Redis keys use `events:<topic>` and `events:<topic>.DLT`.
+- The embedding response dimensions match the Qdrant collection.
+- The additive migration and historical rebuild have completed.
+- A failed or outdated body projection is not being used: title/description search still uses current MySQL rows.
 
 ### Can another user retrieve my private posts?
 
-No. Non-public posts may be represented in the vector index, but the search request filters by both `creatorId` and `visible`. Another user cannot retrieve them through either the `all` or `private` scope.
+Private retrieval is scoped to its owner. Qdrant filters are followed by a current MySQL permission and version check, so an outdated vector cannot authorize access after a visibility change.
 
 ### Voice input cannot connect
 

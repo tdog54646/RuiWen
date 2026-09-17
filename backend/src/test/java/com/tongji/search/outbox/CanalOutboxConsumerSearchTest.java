@@ -12,12 +12,25 @@ import static org.mockito.Mockito.*;
 class CanalOutboxConsumerSearchTest {
 
     @Test
+    void deletionReconcilesCurrentSourceInsteadOfForcingAdminDeletion() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        SearchIndexService search = mock(SearchIndexService.class);
+        RagIndexService rag = mock(RagIndexService.class);
+        var consumer = new CanalOutboxConsumerSearch(json, search, rag);
+        String payload = json.writeValueAsString(java.util.Map.of("entity", "knowpost", "op", "delete", "id", 12L));
+        consumer.handle(json.writeValueAsString(java.util.Map.of("table", "outbox", "type", "INSERT",
+                "data", java.util.List.of(java.util.Map.of("payload", payload)))));
+        verify(rag).reconcileDeletedPost(12L);
+        verify(rag, never()).deletePostChunks(anyLong());
+    }
+
+    @Test
     void indexFailureIsNotAcknowledgedAndEscapesForRetry() throws Exception {
         ObjectMapper objectMapper = new ObjectMapper();
         SearchIndexService search = mock(SearchIndexService.class);
         RagIndexService rag = mock(RagIndexService.class);
         Acknowledgment ack = mock(Acknowledgment.class);
-        doThrow(new IllegalStateException("es unavailable")).when(search).upsertKnowPost(12L);
+        doThrow(new IllegalStateException("projection unavailable")).when(search).upsertKnowPost(12L);
 
         var payload = objectMapper.createObjectNode();
         payload.put("aggregateType", "knowpost");
