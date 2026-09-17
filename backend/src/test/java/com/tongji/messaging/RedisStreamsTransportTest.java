@@ -100,12 +100,14 @@ class RedisStreamsTransportTest {
         String topic = topic();
         AtomicBoolean failFirstIncrement = new AtomicBoolean(true);
         AtomicInteger projection = new AtomicInteger();
+        AtomicInteger applied = new AtomicInteger();
         MessageHandler handler = handler(topic, "ordered-counter-group", payload -> {
             int delta = Integer.parseInt(payload);
             if (delta == 1 && failFirstIncrement.compareAndSet(true, false)) {
                 throw new IllegalStateException("transient projection failure");
             }
             projection.updateAndGet(current -> Math.max(0, current + delta));
+            applied.incrementAndGet();
         });
         RedisStreamConsumerLifecycle lifecycle = lifecycle(redis, List.of(handler), 5);
 
@@ -113,7 +115,7 @@ class RedisStreamsTransportTest {
         try {
             publisher.publish(topic, "post-12", "1");
             publisher.publish(topic, "post-12", "-1");
-            await(() -> pending(topic, handler.groupId()) == 0 && !failFirstIncrement.get(),
+            await(() -> applied.get() == 2 && pending(topic, handler.groupId()) == 0,
                     Duration.ofSeconds(5));
         } finally {
             lifecycle.stop();
@@ -257,12 +259,61 @@ class RedisStreamsTransportTest {
         assertTrue(redis.releaseWorkerOwnership(ownerKey, "worker-a"));
     }
 
+    @Test
+    void repeatedStopRetainsOwnershipUntilUninterruptibleHandlerTerminates() throws Exception {
+        String topic = topic();
+        CountDownLatch handlerStarted = new CountDownLatch(1);
+        CountDownLatch releaseHandler = new CountDownLatch(1);
+        MessageHandler handler = handler(topic, "slow-handler-group", payload -> {
+            handlerStarted.countDown();
+            boolean released = false;
+            while (!released) {
+                try {
+                    releaseHandler.await();
+                    released = true;
+                } catch (InterruptedException ignored) {
+                    // Model a downstream call that cannot be cancelled by thread interruption.
+                }
+            }
+        });
+        RedisStreamConsumerLifecycle first = lifecycle(redis, List.of(handler), 3, 50L);
+        RedisStreamConsumerLifecycle competitor = lifecycle(redis,
+                List.of(handler(topic, "competitor-group", payload -> { })), 3, 50L);
+
+        first.start();
+        publisher.publish(topic, "key", "payload");
+        assertTrue(handlerStarted.await(5, TimeUnit.SECONDS));
+        try {
+            first.stop();
+            first.stop();
+            assertThrows(IllegalStateException.class, competitor::start);
+        } finally {
+            releaseHandler.countDown();
+            first.stop();
+            competitor.stop();
+        }
+
+        competitor.start();
+        try {
+            assertTrue(competitor.isRunning());
+        } finally {
+            competitor.stop();
+        }
+    }
+
     private RedisStreamConsumerLifecycle lifecycle(EventRedisClient client,
                                                     List<MessageHandler> handlers,
                                                     int maxDeliveries) {
+        return lifecycle(client, handlers, maxDeliveries, 1000L);
+    }
+
+    private RedisStreamConsumerLifecycle lifecycle(EventRedisClient client,
+                                                    List<MessageHandler> handlers,
+                                                    int maxDeliveries,
+                                                    long shutdownTimeoutMs) {
         RedisStreamSettings settings = new RedisStreamSettings(
                 "test-" + UUID.randomUUID(), "events:test-worker:owner", 10, 25L, 40L,
-                10L, 100L, maxDeliveries, 1000L);
+                10L, 100L, maxDeliveries, shutdownTimeoutMs);
         return new RedisStreamConsumerLifecycle(client, handlers, settings);
     }
 

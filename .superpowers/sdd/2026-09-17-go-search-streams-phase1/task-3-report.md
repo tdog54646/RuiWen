@@ -58,6 +58,11 @@ The ordering review added a behavior regression that publishes `+1` then `-1`, f
 Additional tests cover ordered recovery after restart, competing-replica startup rejection, and
 the non-expiring crash owner/manual recovery contract.
 
+A follow-up lifecycle regression used an uninterruptible handler and a 50ms shutdown timeout. It
+failed before the fix because a second `stop()` forgot the still-running executor and released the
+owner key, allowing a competitor to start. The lifecycle now retains that executor reference across
+timed-out or interrupted stops and releases ownership only after a later stop observes termination.
+
 ### GREEN / focused integration
 
 Command (from `backend/`):

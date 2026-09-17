@@ -74,10 +74,11 @@ public class RedisStreamConsumerLifecycle implements SmartLifecycle {
         } catch (RuntimeException | Error e) {
             running = false;
             ExecutorService current = executor;
-            executor = null;
             if (stopWorkers(current)) {
+                executor = null;
                 releaseOwnership(token);
             } else {
+                executor = current;
                 log.error("Retaining Redis Streams ownership key {} after worker startup failure",
                         settings.workerOwnerKey());
             }
@@ -89,11 +90,12 @@ public class RedisStreamConsumerLifecycle implements SmartLifecycle {
     public synchronized void stop() {
         running = false;
         ExecutorService current = executor;
-        executor = null;
         boolean terminated = stopWorkers(current);
         if (terminated) {
+            executor = null;
             releaseOwnership(ownerToken);
         } else {
+            executor = current;
             log.error("Retaining Redis Streams ownership key {} because a worker may still be active",
                     settings.workerOwnerKey());
         }
