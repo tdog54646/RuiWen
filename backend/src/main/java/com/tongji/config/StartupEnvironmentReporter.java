@@ -1,10 +1,9 @@
 package com.tongji.config;
 
-import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import com.tongji.llm.rag.index.QdrantClient;
 import com.aliyun.oss.OSS;
 import com.aliyun.oss.OSSClientBuilder;
 import com.tongji.storage.config.OssProperties;
-import com.tongji.llm.rag.index.RagIndexManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RedissonClient;
@@ -28,7 +27,6 @@ import java.util.concurrent.TimeoutException;
  * <p>设计要点：
  * <ul>
  *   <li>失败只报告，不阻断启动 —— 所有自检 try/catch，异常只计入报告 ✗。</li>
- *   <li>ES 用 GET（info / indices.get）避开 ES 9.2.1 对 HEAD 请求返回 chunked 不结束的 bug。</li>
  *   <li>每项自检用 CompletableFuture 统一超时包裹，避免慢连接拖慢启动。</li>
  *   <li>密码 / 密钥统一脱敏，不在日志泄露明文。</li>
  * </ul>
@@ -39,16 +37,13 @@ import java.util.concurrent.TimeoutException;
 public class StartupEnvironmentReporter implements ApplicationRunner {
 
     private static final long CHECK_TIMEOUT_MS = 5000L;
-    private static final String CONTENT_INDEX = "ruiwen_content_index";
 
     private final Environment env;
     private final JdbcTemplate jdbcTemplate;
     private final RedissonClient redissonClient;
     private final RedisProperties redisProperties;
-    private final ElasticsearchClient elasticsearchClient;
-    private final EsProperties esProperties;
+    private final QdrantClient qdrant;
     private final OssProperties ossProperties;
-    private final RagIndexManager ragIndexManager;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -65,17 +60,14 @@ public class StartupEnvironmentReporter implements ApplicationRunner {
             return "PING OK";
         }));
 
-        results.add(check("Elasticsearch", () -> {
-            String ver = elasticsearchClient.info().version().number();
-            return "info OK, version=" + ver;
-        }));
+        String aiIndex = qdrant.collection();
+        results.add(check("Qdrant", () -> "points=" + qdrant.count()));
 
-        String aiIndex = ragIndexManager.readAlias();
-        results.add(check("ES索引 " + aiIndex, () -> indexState(aiIndex)));
-        results.add(check("ES索引 " + CONTENT_INDEX, () -> indexState(CONTENT_INDEX)));
-
-        final String kafkaBootstrap = env.getProperty("spring.kafka.bootstrap-servers", "");
-        results.add(check("Kafka", () -> tcpReachable(kafkaBootstrap)));
+        if ("kafka".equals(env.getProperty("messaging.backend", "redis"))) {
+            results.add(check("Kafka", () -> tcpReachable(env.getProperty("spring.kafka.bootstrap-servers", ""))));
+        } else {
+            results.add(check("Event Redis", () -> tcpReachable(eventRedisAddress())));
+        }
 
         final boolean canalEnabled = Boolean.parseBoolean(env.getProperty("canal.enabled", "true"));
         final String canalHost = env.getProperty("canal.host", "");
@@ -102,18 +94,9 @@ public class StartupEnvironmentReporter implements ApplicationRunner {
         log.info(buildReport(results, aiIndex));
     }
 
-    /** 用 GET 判断索引是否存在，避开 ES 9.2.1 的 HEAD bug。 */
-    private String indexState(String idx) throws Exception {
-        try {
-            elasticsearchClient.indices().get(g -> g.index(idx));
-            return "存在";
-        } catch (Exception e) {
-            String m = e.getMessage() == null ? "" : e.getMessage();
-            if (m.contains("404") || m.contains("not_found") || m.contains("index_not_found")) {
-                return "不存在";
-            }
-            throw e;
-        }
+    private String eventRedisAddress() {
+        return env.getProperty("messaging.redis.host", redisProperties.getHost()) + ":"
+                + env.getProperty("messaging.redis.port", Integer.toString(redisProperties.getPort()));
     }
 
     /** 测 CSV 形如 host:port[,host:port...] 的第一个地址 TCP 可达性。 */
@@ -153,15 +136,17 @@ public class StartupEnvironmentReporter implements ApplicationRunner {
                 mask(redisProperties.getPassword())));
         appendCheck(sb, results, "Redis");
 
-        sb.append(String.format("| %-12s | uri=%s%n", "Elasticsearch",
-                abbrev(esProperties.getHost() == null ? "" : esProperties.getHost(), 60)));
-        appendCheck(sb, results, "Elasticsearch");
-        appendCheck(sb, results, "ES索引 " + aiIndex);
-        appendCheck(sb, results, "ES索引 " + CONTENT_INDEX);
+        sb.append(String.format("| %-12s | collection=%s%n", "Qdrant", aiIndex));
+        appendCheck(sb, results, "Qdrant");
 
-        sb.append(String.format("| %-12s | bootstrap-servers=%s%n", "Kafka",
-                env.getProperty("spring.kafka.bootstrap-servers", "")));
-        appendCheck(sb, results, "Kafka");
+        if ("kafka".equals(env.getProperty("messaging.backend", "redis"))) {
+            sb.append(String.format("| %-12s | bootstrap-servers=%s%n", "Kafka",
+                    env.getProperty("spring.kafka.bootstrap-servers", "")));
+            appendCheck(sb, results, "Kafka");
+        } else {
+            sb.append(String.format("| %-12s | address=%s%n", "Event Redis", eventRedisAddress()));
+            appendCheck(sb, results, "Event Redis");
+        }
 
         sb.append(String.format("| %-12s | enabled=%s, host=%s:%s, dest=%s, password=%s%n", "Canal",
                 env.getProperty("canal.enabled", "true"),

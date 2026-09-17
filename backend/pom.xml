@@ -63,19 +63,6 @@
     </dependencyManagement>
 
     <dependencies>
-        <!-- Elasticsearch Java API Client -->
-        <dependency>
-            <groupId>co.elastic.clients</groupId>
-            <artifactId>elasticsearch-java</artifactId>
-            <version>9.2.1</version>
-        </dependency>
-
-        <!-- Elasticsearch REST Client -->
-        <dependency>
-            <groupId>org.elasticsearch.client</groupId>
-            <artifactId>elasticsearch-rest-client</artifactId>
-            <version>9.2.1</version>
-        </dependency>
 
         <!-- Spring Web (MVC) -->
         <dependency>
@@ -93,12 +80,6 @@
         <dependency>
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-starter-model-openai</artifactId>
-        </dependency>
-
-        <!-- Elasticsearch 向量库-->
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-starter-vector-store-elasticsearch</artifactId>
         </dependency>
 
         <!-- 参数校验 Validation -->

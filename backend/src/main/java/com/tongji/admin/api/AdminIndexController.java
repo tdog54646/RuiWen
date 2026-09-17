@@ -49,7 +49,7 @@ public class AdminIndexController {
         return adminIndexService.rebuildAllStatus();
     }
 
-    /** 显式迁移到带 IK Analyzer 的版本化索引，并原子切换稳定别名。 */
+    /** 初始化或校验 Qdrant collection；历史内容使用 rebuild-all 重新索引。 */
     @PostMapping("/rag/migrate")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     public RagIndexManager.MigrationResult migrate() {

@@ -23,7 +23,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *     min-length: 50     # 丢弃短于该值的 Chunk（字符数）
  *     max-length: 2000   # 丢弃长于该值的 Chunk（字符数）
  *   retrieval:
- *     top-k: 20          # 每路检索的召回数量（向量路和 BM25 路各自召回这么多）
+ *     top-k: 20          # 每路检索的召回数量（向量路和 legacy keyword (now LIKE) 路各自召回这么多）
  *     min-score: 0.0     # Chunk 最低相似度阈值
  *   rrf:
  *     k: 20              # 当前语料评测值；值越大各路排名的权重越均衡
@@ -67,22 +67,8 @@ public class RagProperties {
 
     @Data
     public static class Index {
-        /** 生产读写使用的稳定别名。 */
-        private String alias = "ruiwen-ai-read";
-        /** 首次迁移时兼容的旧物理索引。 */
-        private String legacyName = "ruiwen-ai-index";
-        /** 当前目标物理索引版本。 */
-        private int version = 2;
-        /** dense_vector 维度，必须与 Embedding 模型一致。 */
+        /** Must match the configured embedding model and Qdrant collection. */
         private int dimensions = 1536;
-        /** 中文写入分词器。 */
-        private String analyzer = "ik_max_word";
-        /** 中文查询分词器。 */
-        private String searchAnalyzer = "ik_smart";
-
-        public String physicalName() {
-            return legacyName + "-v" + version;
-        }
     }
 
     @Data
@@ -138,11 +124,11 @@ public class RagProperties {
         private int knnCandidates = 50;
         /** RRF 最低得分；这是约 0.01~0.03 的排名分数，不是 0~1 相似度。 */
         private double minScore = 0.0;
-        /** BM25 标题字段权重。 */
+        /** legacy keyword (now LIKE) 标题字段权重。 */
         private double titleBoost = 1.0;
-        /** BM25 正文短语匹配权重；0 表示不添加短语子句。 */
+        /** legacy keyword (now LIKE) 正文短语匹配权重；0 表示不添加短语子句。 */
         private double phraseBoost = 0.0;
-        /** BM25 短语查询允许的词序距离。 */
+        /** legacy keyword (now LIKE) 短语查询允许的词序距离。 */
         private int phraseSlop = 0;
         /** multi_match 至少需要命中的分词数量或比例，例如 1、50%。 */
         private String minimumShouldMatch = "1";
@@ -216,11 +202,11 @@ public class RagProperties {
         private java.util.List<Integer> finalTopKGrid = java.util.List.of(3, 5, 8);
         /** 网格评测的 RRF 平滑常数。 */
         private java.util.List<Integer> rrfKGrid = java.util.List.of(20);
-        /** 网格评测的 BM25 标题权重。 */
+        /** 网格评测的 legacy keyword (now LIKE) 标题权重。 */
         private java.util.List<Double> titleBoostGrid = java.util.List.of(1.0);
-        /** 网格评测的 BM25 正文短语权重。 */
+        /** 网格评测的 legacy keyword (now LIKE) 正文短语权重。 */
         private java.util.List<Double> phraseBoostGrid = java.util.List.of(0.0);
-        /** 最终上下文近重复阈值网格；只派生选择结果，不重复调用 ES/Embedding。 */
+        /** 最终上下文近重复阈值网格；只派生选择结果，不重复调用 Qdrant/Embedding。 */
         private java.util.List<Double> nearDuplicateThresholdGrid =
                 java.util.List.of(0.35, 0.45, 0.55, 0.65);
         /** SILVER 标注使用的独立 OpenAI-compatible Chat Completions 地址。 */

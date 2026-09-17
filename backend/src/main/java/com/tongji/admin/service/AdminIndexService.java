@@ -1,9 +1,5 @@
 package com.tongji.admin.service;
 
-import co.elastic.clients.elasticsearch.ElasticsearchClient;
-import co.elastic.clients.elasticsearch._types.aggregations.Aggregate;
-import co.elastic.clients.elasticsearch._types.aggregations.StringTermsBucket;
-import co.elastic.clients.elasticsearch.core.SearchResponse;
 import com.tongji.admin.dto.IndexStatsResponse;
 import com.tongji.admin.dto.RebuildStatusResponse;
 import com.tongji.knowpost.mapper.KnowPostMapper;
@@ -12,9 +8,7 @@ import com.tongji.llm.rag.index.RagIndexManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -31,11 +25,11 @@ public class AdminIndexService {
 
     private final RagIndexService ragIndexService;
     private final KnowPostMapper knowPostMapper;
-    private final ElasticsearchClient es;
+    private final com.tongji.llm.rag.index.QdrantClient qdrant;
+    private final com.tongji.llm.rag.index.RagProjectionStore projections;
     private final RagIndexManager ragIndexManager;
+    private final com.tongji.search.index.SearchIndexService searchIndexService;
 
-    private static final String META_VISIBLE = "metadata.visible";
-    private static final String META_POSTID = "metadata.postId";
 
     // 全量重建进度（内存）
     private volatile boolean rebuildRunning = false;
@@ -45,57 +39,13 @@ public class AdminIndexService {
     private volatile Long rebuildStartedAt = null;
     private volatile Long rebuildFinishedAt = null;
 
-    /** 索引统计：切片总数 + 按 visible 分布 + 去重知文数。 */
+    /** Active, currently valid SQL chunk statistics; Qdrant health failures are propagated. */
     public IndexStatsResponse stats() {
-        String index = ragIndexManager.readAlias();
-        if (!StringUtils.hasText(index)) {
-            return new IndexStatsResponse(0L, 0L, List.of());
-        }
-        try {
-            SearchResponse<Void> resp;
-            try {
-                // v2 显式 mapping 中字段本身就是 keyword。
-                resp = statsSearch(index, META_VISIBLE, META_POSTID);
-            } catch (Exception currentMappingError) {
-                // 兼容首次迁移前由 Spring AI 动态创建的旧 mapping。
-                resp = statsSearch(index, META_VISIBLE + ".keyword", META_POSTID + ".keyword");
-            }
-
-            long totalChunks = resp.hits().total() != null ? resp.hits().total().value() : 0L;
-
-            List<IndexStatsResponse.VisibleBucket> buckets = new ArrayList<>();
-            long distinctPosts = 0L;
-            var aggs = resp.aggregations();
-            if (aggs != null) {
-                Aggregate byVisible = aggs.get("by_visible");
-                if (byVisible != null && byVisible.isSterms()) {
-                    for (StringTermsBucket b : byVisible.sterms().buckets().array()) {
-                        String key = b.key().stringValue();
-                        buckets.add(new IndexStatsResponse.VisibleBucket(key != null ? key : "unknown", b.docCount()));
-                    }
-                }
-                Aggregate dp = aggs.get("distinct_posts");
-                if (dp != null && dp.isCardinality()) {
-                    distinctPosts = (long) dp.cardinality().value();
-                }
-            }
-            return new IndexStatsResponse(totalChunks, distinctPosts, buckets);
-        } catch (Exception e) {
-            log.error("Index stats failed: {}", e.getMessage(), e);
-            return new IndexStatsResponse(0L, 0L, List.of());
-        }
+        qdrant.count();
+        return projections.stats();
     }
 
-    private SearchResponse<Void> statsSearch(String index, String visibleField, String postIdField) throws Exception {
-        return es.search(s -> s
-                        .index(index)
-                        .size(0)
-                        .aggregations("by_visible", a -> a.terms(t -> t.field(visibleField).size(20)))
-                        .aggregations("distinct_posts", a -> a.cardinality(c -> c.field(postIdField))),
-                Void.class);
-    }
-
-    /** 创建正确中文 mapping、复制现有数据并原子切换稳定别名。 */
+    /** Initialize/validate the Qdrant collection. Use rebuildAll to re-embed source posts. */
     public RagIndexManager.MigrationResult migrateIndex() {
         if (rebuildRunning) {
             throw new IllegalStateException("全量重建进行中，不能同时迁移索引");
@@ -105,6 +55,7 @@ public class AdminIndexService {
 
     /** 强制重建单篇，返回写入切片数。 */
     public int rebuildPost(long id) {
+        searchIndexService.upsertKnowPost(id);
         return ragIndexService.rebuildSinglePost(id);
     }
 
@@ -114,7 +65,7 @@ public class AdminIndexService {
     }
 
     /** 触发异步全量重建；已在运行则直接返回当前进度。 */
-    public RebuildStatusResponse rebuildAll() {
+    public synchronized RebuildStatusResponse rebuildAll() {
         if (rebuildRunning) {
             return currentStatus();
         }
@@ -130,7 +81,7 @@ public class AdminIndexService {
             try {
                 for (Long id : ids) {
                     try {
-                        ragIndexService.rebuildSinglePost(id);
+                        rebuildPost(id);
                         rebuildDone.incrementAndGet();
                     } catch (Exception e) {
                         rebuildFailed.incrementAndGet();
