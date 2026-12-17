@@ -5,6 +5,7 @@ import com.aliyun.oss.OSS;
 import com.aliyun.oss.OSSClientBuilder;
 import com.aliyun.oss.OSSException;
 import com.aliyun.oss.model.CannedAccessControlList;
+import com.aliyun.oss.model.ListObjectsV2Request;
 import com.aliyun.oss.model.ObjectMetadata;
 import com.aliyun.oss.model.OSSObject;
 import com.aliyun.oss.model.PutObjectRequest;
@@ -28,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -172,6 +174,14 @@ public class OssStorageService {
     public String privateReadUrl(String reference) {
         String objectKey = extractObjectKey(reference);
         return objectKey == null ? reference : generatePresignedGetUrl(objectKey);
+    }
+
+    /** 外链不签名，历史数据中的跨文章引用也不能成为签名授权。 */
+    public String privatePostImageReadUrl(long postId, String reference) {
+        String key = extractObjectKey(reference);
+        if (key == null) return reference;
+        if (!key.startsWith("posts/" + postId + "/images/") || key.contains("..")) return null;
+        return generatePresignedGetUrl(key);
     }
 
     /** 将本桶的签名 URL 归一为稳定对象 URL，便于数据库持久化。 */
@@ -326,6 +336,25 @@ public class OssStorageService {
                 ? value.substring(1, value.length() - 1) : value;
     }
 
+    /** 仅供显式启用的存量权限校准使用，不在读请求或日常编辑中列举对象。 */
+    List<String> listPostAssetKeys(long postId) {
+        ensureConfigured();
+        String prefix = "posts/" + postId + "/";
+        var request = new ListObjectsV2Request(props.getBucket()).withPrefix(prefix);
+        OSS client = newClient();
+        try {
+            List<String> keys = new ArrayList<>();
+            do {
+                var page = client.listObjectsV2(request);
+                page.getObjectSummaries().forEach(item -> keys.add(item.getKey()));
+                request.setContinuationToken(page.getNextContinuationToken());
+            } while (request.getContinuationToken() != null && !request.getContinuationToken().isBlank());
+            return keys;
+        } finally {
+            client.shutdown();
+        }
+    }
+
     /** 批量设置文章正文与图片的对象 ACL。 */
     public void setPostAssetsAccess(String contentReference, List<String> imageReferences, boolean publicRead) {
         ensureConfigured();
@@ -370,7 +399,7 @@ public class OssStorageService {
                 && props.getBucket() != null && !props.getBucket().isBlank();
     }
 
-    private String extractObjectKey(String reference) {
+    String extractObjectKey(String reference) {
         if (reference == null || reference.isBlank()) return null;
         String value = reference.trim();
         if (!value.contains("://")) {

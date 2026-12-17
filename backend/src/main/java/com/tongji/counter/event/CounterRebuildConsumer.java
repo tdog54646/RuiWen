@@ -53,7 +53,8 @@ public class CounterRebuildConsumer {
             eventId = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(message.getBytes(StandardCharsets.UTF_8)));
         }
-        redis.execute(incrScript, List.of(cntKey, "counter:rebuild:dedup:" + eventId),
+        redis.execute(incrScript, List.of(cntKey, "counter:rebuild:dedup:" + eventId,
+                        CounterKeys.revisionKey(evt.getEntityType(), evt.getEntityId())),
                 String.valueOf(CounterSchema.SCHEMA_LEN),
                 String.valueOf(CounterSchema.FIELD_SIZE),
                 String.valueOf(evt.getIdx()),
@@ -65,6 +66,7 @@ public class CounterRebuildConsumer {
     // 复用与聚合消费者一致的原子计数折叠脚本
     private static final String INCR_FIELD_LUA = """
             
+            if redis.call('EXISTS', KEYS[3]) == 1 then return 0 end
             local cntKey = KEYS[1]
             if redis.call('SETNX', KEYS[2], '1') == 0 then return 0 end
             redis.call('EXPIRE', KEYS[2], tonumber(ARGV[5]))

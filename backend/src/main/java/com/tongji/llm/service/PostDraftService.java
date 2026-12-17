@@ -15,6 +15,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.deepseek.DeepSeekChatOptions;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -60,30 +61,40 @@ public class PostDraftService {
      */
     public DraftResult createDraft(long userId, String title, String topic, List<String> tags) {
         String content = generateContent(title, topic, tags);
-        Instant now = Instant.now();
+        if (content.isBlank()) {
+            throw new IllegalStateException("AI 生成的草稿正文为空");
+        }
 
         // 1) 建草稿行（KnowPostService.createDraft 仅 insertDraft，无副作用）
         long postId = knowPostService.createDraft(userId);
 
         // 2) 上传正文到 OSS（uploadPostContent 一并返回 contentUrl）
         ContentUploadResult upload = ossStorageService.uploadPostContent(postId, content);
+        if (upload == null || !StringUtils.hasText(upload.objectKey()) || !StringUtils.hasText(upload.contentUrl())
+                || !StringUtils.hasText(upload.etag()) || upload.size() <= 0 || !StringUtils.hasText(upload.sha256())) {
+            throw new IllegalStateException("草稿正文上传结果不完整，postId=" + postId);
+        }
 
         // 3) 写正文指针（mapper 直写，无缓存清理）
-        knowPostMapper.updateContent(KnowPost.builder()
+        int contentRows = knowPostMapper.updateContent(KnowPost.builder()
                 .id(postId).creatorId(userId)
+                .status("draft")
                 .contentUrl(upload.contentUrl())
                 .contentObjectKey(upload.objectKey())
                 .contentEtag(upload.etag())
                 .contentSize(upload.size())
                 .contentSha256(upload.sha256())
-                .updateTime(now)
+                .updateTime(Instant.now())
                 .build());
+        if (contentRows != 1) {
+            throw new IllegalStateException("草稿正文写入失败，postId=" + postId);
+        }
 
         // 4) 生成 description（保持同步）
         String description = safeDescription(content);
 
         // 5) 写元数据（mapper 直写，无 outbox、无缓存清理）
-        knowPostMapper.updateMetadata(KnowPost.builder()
+        int metadataRows = knowPostMapper.updateMetadata(KnowPost.builder()
                 .id(postId).creatorId(userId)
                 .title(title)
                 .tags(tagsToJson(tags))
@@ -93,6 +104,9 @@ public class PostDraftService {
                 .type("image_text")
                 .updateTime(Instant.now())
                 .build());
+        if (metadataRows != 1) {
+            throw new IllegalStateException("草稿元数据写入失败，postId=" + postId);
+        }
 
         String preview = content.length() > PREVIEW_MAX
                 ? content.substring(0, PREVIEW_MAX) + "…" : content;

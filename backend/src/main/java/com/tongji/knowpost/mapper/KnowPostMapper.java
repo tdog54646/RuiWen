@@ -14,6 +14,9 @@ public interface KnowPostMapper {
 
     KnowPost findById(@Param("id") Long id);
 
+    /** 写操作、权限校准共用同一篇文章的行锁，始终读取当前已提交版本。 */
+    KnowPost lockById(@Param("id") long id);
+
     int updateContent(KnowPost post);
 
     int updateMetadata(KnowPost post);
@@ -60,4 +63,9 @@ public interface KnowPostMapper {
 
     // 该用户最近一篇草稿 ID（用于 AI 录入后发布；无草稿返回 null）
     Long findLatestDraftId(@Param("creatorId") long creatorId);
+
+    /** 与发布、删除的提交后任务串行更新同一作者的统计。 */
+    Long lockCounterOwner(@Param("creatorId") long creatorId);
+
+    boolean hasPendingPublishedDeletion(@Param("creatorId") long creatorId);
 }

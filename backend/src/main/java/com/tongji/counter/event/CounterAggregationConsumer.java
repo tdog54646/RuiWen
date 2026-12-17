@@ -14,13 +14,17 @@ import org.springframework.stereotype.Service;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-/** 计数事件幂等聚合，并以单条 Lua 原子完成“取增量、写 SDS、删除增量”。 */
+/** 兼容尚未切换至同步快照的历史计数事件。 */
 @Service
 public class CounterAggregationConsumer {
 
+    private static final String PENDING = "counter:legacy:pending";
+    private static final int BATCH_SIZE = 128;
+    private boolean registeredLegacyBuckets;
     private static final long DEDUP_TTL_SECONDS = 7 * 24 * 3600L;
     private final ObjectMapper objectMapper;
     private final StringRedisTemplate redis;
@@ -34,18 +38,23 @@ public class CounterAggregationConsumer {
         this.redis = redis;
         this.keyScanner = keyScanner;
         this.aggregateScript = script(AGGREGATE_EVENT_LUA);
-        this.drainScript = script(DRAIN_FIELD_LUA);
+        this.drainScript = script(DRAIN_BUCKET_LUA);
     }
 
     @KafkaListener(topics = CounterTopics.EVENTS, groupId = "counter-agg")
     public void onMessage(String message, Acknowledgment ack) throws Exception {
         CounterEvent event = objectMapper.readValue(message, CounterEvent.class);
         validate(event);
+        if (event.isSnapshotApplied()) {
+            ack.acknowledge();
+            return;
+        }
         String eventId = event.getEventId();
         if (eventId == null || eventId.isBlank()) eventId = sha256(message);
         String aggKey = CounterKeys.aggKey(event.getEntityType(), event.getEntityId());
         String dedupKey = "counter:event:dedup:" + eventId;
-        redis.execute(aggregateScript, List.of(aggKey, dedupKey),
+        redis.execute(aggregateScript, List.of(aggKey, dedupKey,
+                        CounterKeys.revisionKey(event.getEntityType(), event.getEntityId()), PENDING),
                 String.valueOf(event.getIdx()), String.valueOf(event.getDelta()),
                 String.valueOf(DEDUP_TTL_SECONDS));
         ack.acknowledge();
@@ -53,18 +62,23 @@ public class CounterAggregationConsumer {
 
     @Scheduled(fixedDelay = 1000L)
     public void flush() {
-        Set<String> keys = keyScanner.scan("agg:" + CounterSchema.SCHEMA_ID + ":*");
+        // 仅在进程启动后补登记一次升级前已落桶的增量，后续由消费脚本原子登记。
+        if (!registeredLegacyBuckets) {
+            var buckets = new ArrayList<>(keyScanner.scan("agg:" + CounterSchema.SCHEMA_ID + ":*"));
+            for (int i = 0; i < buckets.size(); i += BATCH_SIZE) {
+                var batch = buckets.subList(i, Math.min(i + BATCH_SIZE, buckets.size()));
+                redis.opsForSet().add(PENDING, batch.toArray(String[]::new));
+            }
+            registeredLegacyBuckets = true;
+        }
+        Set<String> keys = redis.opsForSet().distinctRandomMembers(PENDING, BATCH_SIZE);
+        if (keys == null) return;
         for (String aggKey : keys) {
             String[] parts = aggKey.split(":", 4);
             if (parts.length != 4) continue;
             String cntKey = CounterKeys.sdsKey(parts[2], parts[3]);
-            Set<Object> fields = redis.opsForHash().keys(aggKey);
-            for (Object rawField : fields) {
-                String field = String.valueOf(rawField);
-                redis.execute(drainScript, List.of(aggKey, cntKey),
-                        String.valueOf(CounterSchema.SCHEMA_LEN),
-                        String.valueOf(CounterSchema.FIELD_SIZE), field);
-            }
+            redis.execute(drainScript, List.of(aggKey, cntKey, CounterKeys.revisionKey(parts[2], parts[3]), PENDING),
+                    Integer.toString(CounterSchema.SCHEMA_LEN), Integer.toString(CounterSchema.FIELD_SIZE));
         }
     }
 
@@ -90,45 +104,33 @@ public class CounterAggregationConsumer {
     }
 
     private static final String AGGREGATE_EVENT_LUA = """
+            -- 旧事件已在位图中；该帖由同步写入/位图校准接管后不得再次累加。
+            if redis.call('EXISTS', KEYS[3]) == 1 then return 0 end
             if redis.call('SETNX', KEYS[2], '1') == 0 then return 0 end
             redis.call('EXPIRE', KEYS[2], tonumber(ARGV[3]))
             redis.call('HINCRBY', KEYS[1], ARGV[1], tonumber(ARGV[2]))
+            redis.call('SADD', KEYS[4], KEYS[1])
             return 1
             """;
 
-    private static final String DRAIN_FIELD_LUA = """
-            local aggKey = KEYS[1]
-            local cntKey = KEYS[2]
-            local schemaLen = tonumber(ARGV[1])
-            local fieldSize = tonumber(ARGV[2])
-            local idx = tonumber(ARGV[3])
-            if not idx or idx < 0 or idx >= schemaLen then return -1 end
-            local deltaRaw = redis.call('HGET', aggKey, ARGV[3])
-            if not deltaRaw then return 0 end
-            local delta = tonumber(deltaRaw)
-            if not delta then return -2 end
-            local function read32be(s, off)
-              local b = {string.byte(s, off + 1, off + 4)}
-              local n = 0
-              for i=1,4 do n = n * 256 + b[i] end
-              return n
+    private static final String DRAIN_BUCKET_LUA = """
+            if redis.call('EXISTS', KEYS[3]) == 0 and redis.call('EXISTS', KEYS[1]) == 1 then
+              local fields = tonumber(ARGV[1])
+              local size = fields * tonumber(ARGV[2])
+              local deltas = {}
+              for i = 0, fields - 1 do
+                local raw = redis.call('HGET', KEYS[1], i)
+                if raw then deltas[i] = assert(tonumber(raw), 'invalid counter delta') end
+              end
+              if redis.call('STRLEN', KEYS[2]) ~= size then
+                redis.call('SET', KEYS[2], string.rep(string.char(0), size))
+              end
+              for i, delta in pairs(deltas) do
+                redis.call('BITFIELD', KEYS[2], 'OVERFLOW', 'SAT', 'INCRBY', 'u32', '#' .. i, delta)
+              end
             end
-            local function write32be(n)
-              local t = {}
-              for i=4,1,-1 do t[i] = n % 256; n = math.floor(n / 256) end
-              return string.char(unpack(t))
-            end
-            local cnt = redis.call('GET', cntKey)
-            if not cnt or string.len(cnt) ~= schemaLen * fieldSize then
-              cnt = string.rep(string.char(0), schemaLen * fieldSize)
-            end
-            local off = idx * fieldSize
-            local value = read32be(cnt, off) + delta
-            value = math.max(0, math.min(value, 4294967295))
-            cnt = string.sub(cnt, 1, off) .. write32be(value) .. string.sub(cnt, off + fieldSize + 1)
-            redis.call('SET', cntKey, cnt)
-            redis.call('HDEL', aggKey, ARGV[3])
-            if redis.call('HLEN', aggKey) == 0 then redis.call('DEL', aggKey) end
-            return value
+            redis.call('DEL', KEYS[1])
+            redis.call('SREM', KEYS[4], KEYS[1])
+            return 1
             """;
 }

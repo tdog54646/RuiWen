@@ -7,8 +7,8 @@ import com.tongji.counter.schema.BitmapShard;
 import com.tongji.counter.schema.CounterKeys;
 import com.tongji.counter.schema.CounterSchema;
 import com.tongji.counter.service.CounterService;
-import org.redisson.api.*;
-import org.springframework.beans.factory.annotation.Value;
+import org.redisson.api.RedissonClient;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -18,38 +18,22 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
-import java.util.function.IntFunction;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * 内容实体计数服务实现（位图事实 + 事件聚合 + SDS 汇总）。
- *
- * <p>职责：</p>
- * - 位图原子切换并产出计数事件（幂等）；
- * - 读取汇总计数（SDS），异常时基于位图分片重建；
- * - 批量读取优化与“是否点赞/收藏”判定。
- */
+/** 位图、SDS 和 Outbox 同步写入，读取只访问快照并提交异步校准。 */
 @Service
 public class CounterServiceImpl implements CounterService {
 
+    private static final Logger log = LoggerFactory.getLogger(CounterServiceImpl.class);
+    private static final int SNAPSHOT_BYTES = CounterSchema.SCHEMA_LEN * CounterSchema.FIELD_SIZE;
     private final StringRedisTemplate redis;
-    private final DefaultRedisScript<Long> toggleScript;
+    private final DefaultRedisScript<Long> toggleScript = new DefaultRedisScript<>(TOGGLE_LUA, Long.class);
     private final CounterEventProducer eventProducer;
     private final RedissonClient redisson;
     private final RedisKeyScanner keyScanner;
-    private static final Logger log = LoggerFactory.getLogger(CounterServiceImpl.class);
-    @Value("${counter.rebuild.lock.ttl-ms:5000}")
-    private long lockTtlMs;
-    @Value("${counter.rebuild.rate.permits:3}")
-    private int ratePermits;
-    @Value("${counter.rebuild.rate.window-seconds:10}")
-    private int rateWindowSeconds;
-    @Value("${counter.rebuild.backoff.base-ms:500}")
-    private long backoffBaseMs;
-    @Value("${counter.rebuild.backoff.max-ms:30000}")
-    private long backoffMaxMs;
+    private final CounterSnapshotReconciler reconciler;
+    private final AtomicBoolean repairing = new AtomicBoolean();
 
     public CounterServiceImpl(StringRedisTemplate redis, CounterEventProducer eventProducer,
                               RedissonClient redisson, RedisKeyScanner keyScanner) {
@@ -57,20 +41,34 @@ public class CounterServiceImpl implements CounterService {
         this.eventProducer = eventProducer;
         this.redisson = redisson;
         this.keyScanner = keyScanner;
-        this.toggleScript = new DefaultRedisScript<>();
-        this.toggleScript.setResultType(Long.class);
-        // 位图状态原子切换，仅在状态变化时返回 1
-        this.toggleScript.setScriptText(TOGGLE_LUA);
+        this.reconciler = new CounterSnapshotReconciler(redis);
     }
 
-    /**
-     * 点赞：位图原子置位，仅当状态从未点赞→已点赞时返回 true。
-     * 同步路径完成事实层更新后产出增量事件，异步聚合到计数快照。
-     * @param entityType 实体类型
-     * @param entityId 实体 ID
-     * @param userId 用户 ID
-     * @return 是否发生状态变化（幂等）
-     */
+    // 与 Kafka 补投、聚合定时任务隔离。每实例至多一个工作线程，集群锁限制并行扫描。
+    @Scheduled(fixedDelayString = "${counter.rebuild.delay-ms:1000}")
+    public void scheduleRepair() {
+        if (!reconciler.hasPending() || !repairing.compareAndSet(false, true)) return;
+        Thread.startVirtualThread(() -> {
+            try {
+                var lock = redisson.getLock("lock:cnt:repair");
+                if (!lock.tryLock()) return;
+                try {
+                    repairPending();
+                } finally {
+                    lock.unlock();
+                }
+            } catch (RuntimeException e) {
+                log.warn("Counter snapshot repair deferred", e);
+            } finally {
+                repairing.set(false);
+            }
+        });
+    }
+
+    void repairPending() {
+        reconciler.repairPending();
+    }
+
     @Override
     public boolean like(String entityType, String entityId, long userId) {
         return toggle(entityType, entityId, userId, "like", CounterSchema.IDX_LIKE, true);
@@ -78,7 +76,7 @@ public class CounterServiceImpl implements CounterService {
 
     /**
      * 取消点赞：位图原子清零，仅当状态从已点赞→未点赞时返回 true。
-     * 产出增量事件（delta=-1），异步聚合到计数快照。
+     * 产出增量事件（delta=-1）。
      */
     @Override
     public boolean unlike(String entityType, String entityId, long userId) {
@@ -117,13 +115,16 @@ public class CounterServiceImpl implements CounterService {
         long bit = BitmapShard.bitOf(uid);
         String bmKey = CounterKeys.bitmapKey(metric, etype, eid, chunk);
         CounterEvent event = CounterEvent.of(etype, eid, metric, idx, uid, add ? 1 : -1);
+        event.setSnapshotApplied(true);
         String payload = eventProducer.serialize(event);
-        List<String> keys = List.of(bmKey, CounterEventProducer.OUTBOX_KEY);
-        List<String> args = List.of(String.valueOf(bit), add ? "add" : "remove",
-                event.getEventId(), payload);
-        Long changed = redis.execute(toggleScript, keys, args.toArray());
-        boolean ok = changed == 1L;
+        List<String> keys = List.of(bmKey, CounterEventProducer.OUTBOX_KEY,
+                CounterKeys.sdsKey(etype, eid), CounterKeys.revisionKey(etype, eid),
+                CounterKeys.shardsKey(etype, eid), CounterKeys.userPendingKey(etype, eid));
+        Long changed = redis.execute(toggleScript, keys, Long.toString(bit), add ? "1" : "0",
+                event.getEventId(), payload, Integer.toString(idx), Integer.toString(SNAPSHOT_BYTES), metric);
+        boolean ok = changed != null && changed > 0;
         if (ok) {
+            if (changed == 2L) reconciler.afterFirstWrite(etype, eid);
             try {
                 eventProducer.publish(event);
                 redis.opsForHash().delete(CounterEventProducer.OUTBOX_KEY, event.getEventId());
@@ -135,116 +136,9 @@ public class CounterServiceImpl implements CounterService {
         return ok;
     }
 
-    /**
-     * 获取实体计数汇总（SDS）。
-     * 若缺失或结构异常则触发基于位图的事实重建，并清理对应聚合字段。
-     */
     @Override
     public Map<String, Long> getCounts(String entityType, String entityId, List<String> metrics) {
-        String sdsKey = CounterKeys.sdsKey(entityType, entityId);
-        int expectedLen = CounterSchema.SCHEMA_LEN * CounterSchema.FIELD_SIZE;
-        // SDS 固定结构：按大端 32 位编码
-        byte[] raw = getRaw(sdsKey);
-       boolean needRebuild = (raw == null || raw.length != expectedLen);
-        String chkKey = "cnt:chk:" + entityId;
-        // 采样校验：使用 Redis 锁限流，每用户 300s 触发一次
-        Boolean doCheck = redis.opsForValue().setIfAbsent(chkKey, "1", java.time.Duration.ofSeconds(300));
-
-        if (Boolean.TRUE.equals(doCheck)&&(!needRebuild)) {
-            for (String m : metrics) {
-                Integer idx = CounterSchema.NAME_TO_IDX.get(m);
-                if (idx == null) {
-                    continue;
-                }
-                long sum = bitCountShardsPipelined(m, entityType, entityId);
-                int off = idx * CounterSchema.FIELD_SIZE;
-                long val = readInt32BE(raw, off); // 大端读取单段 32 位值
-                if(sum != val){
-                    needRebuild = true;
-                    break;
-                }
-            }
-        }
-
-        Map<String, Long> result = new LinkedHashMap<>();
-
-        if (needRebuild) {
-            // 限流与指数退避：避免在热点实体上触发重建风暴
-            if (inBackoff(entityType, entityId)) {
-                escalateBackoff(entityType, entityId);
-                for (String m : metrics) {
-                    result.put(m, 0L);
-                }
-                return result;
-            }
-
-            if (!allowedByRateLimiter(entityType, entityId)) {
-                escalateBackoff(entityType, entityId);
-                for (String m : metrics) {
-                    result.put(m, 0L);
-                }
-                return result;
-            }
-
-            String lockKey = String.format("lock:sds-rebuild:%s:%s", entityType, entityId);
-
-            RLock lock = redisson.getLock(lockKey);
-            boolean locked = false;
-
-            try {
-                // 使用 Redisson 看门狗机制：不指定租期，自动续约（由 Redisson 的 lockWatchdogTimeout 控制）
-                locked = lock.tryLock(0L, TimeUnit.MILLISECONDS);
-                if (!locked) {
-                    escalateBackoff(entityType, entityId);
-                    for (String m : metrics) {
-                        result.put(m, 0L);
-                    }
-                    return result;
-                }
-                // 依据位图分片统计真实计数（仅由持锁者执行重建）
-                byte[] newSds = new byte[expectedLen];
-                List<String> rebuildFields = new ArrayList<>();
-                for (String m : metrics) {
-                    Integer idx = CounterSchema.NAME_TO_IDX.get(m);
-                    if (idx == null) {
-                        continue;
-                    }
-                    long sum = bitCountShardsPipelined(m, entityType, entityId);
-                    writeInt32BE(newSds, idx * CounterSchema.FIELD_SIZE, sum);
-                    result.put(m, sum);
-                    rebuildFields.add(String.valueOf(idx));
-                }
-                // 回写SDS并清理聚合桶，避免重复加算
-                setRaw(sdsKey, newSds);
-                if (!rebuildFields.isEmpty()) {
-                    String aggKey = CounterKeys.aggKey(entityType, entityId);
-                    redis.opsForHash().delete(aggKey, rebuildFields.toArray());
-                }
-                resetBackoff(entityType, entityId);
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                escalateBackoff(entityType, entityId);
-                for (String m : metrics) {
-                    result.put(m, 0L);
-                }
-                return result;
-            } finally {
-                if (locked) {
-                    try {
-                        lock.unlock();
-                    } catch (Exception ignore) {}
-                }
-            }
-        } else {
-            for (String m : metrics) {
-                Integer idx = CounterSchema.NAME_TO_IDX.get(m);
-                if (idx == null) continue;
-                int off = idx * CounterSchema.FIELD_SIZE;
-                long val = readInt32BE(raw, off); // 大端读取单段 32 位值
-                result.put(m, val);
-            }
-        }
-        return result;
+        return getCountsBatch(entityType, List.of(entityId), metrics).getOrDefault(entityId, Map.of());
     }
 
     /**
@@ -275,14 +169,15 @@ public class CounterServiceImpl implements CounterService {
             return null;
         }, RedisSerializer.byteArray());
 
-        int expectedLen = CounterSchema.SCHEMA_LEN * CounterSchema.FIELD_SIZE;
         for (int i = 0; i < entityIds.size(); i++) {
             String eid = entityIds.get(i);
             Object rawObj = i < raws.size() ? raws.get(i) : null;
             byte[] raw = (rawObj instanceof byte[]) ? (byte[]) rawObj : null;
 
             Map<String, Long> m = new LinkedHashMap<>();
-            if (raw != null && raw.length == expectedLen) {
+            boolean invalid = raw == null || raw.length != SNAPSHOT_BYTES;
+            reconciler.request(entityType, eid, invalid);
+            if (!invalid) {
                 for (String name : metrics) {
                     Integer idx = CounterSchema.NAME_TO_IDX.get(name);
                     if (idx == null) continue;
@@ -307,20 +202,20 @@ public class CounterServiceImpl implements CounterService {
      */
     @Override
     public Map<String, Long> clearEntityCounts(String entityType, String entityId) {
+        redis.opsForValue().set(CounterKeys.revisionKey(entityType, entityId), "deleted");
         // 先基于位图事实层读取最终的 like/fav（必须在删除位图之前读取），用于上游扣减作者维度计数
         long like = bitCountShardsPipelined("like", entityType, entityId);
         long fav = bitCountShardsPipelined("fav", entityType, entityId);
         // 清理该实体的全部计数 key：位图分片 / SDS 快照 / 聚合桶
         deleteBitmapShards("like", entityType, entityId);
         deleteBitmapShards("fav", entityType, entityId);
-        redis.delete(CounterKeys.sdsKey(entityType, entityId));
-        redis.delete(CounterKeys.aggKey(entityType, entityId));
+        redis.delete(List.of(CounterKeys.sdsKey(entityType, entityId), CounterKeys.aggKey(entityType, entityId),
+                CounterKeys.shardsKey(entityType, entityId), CounterKeys.userPendingKey(entityType, entityId)));
         return Map.of("like", like, "fav", fav);
     }
 
     /**
      * 删除指定位图指标的所有分片键。
-     * 说明：当前使用 KEYS 枚举分片（与读取路径一致），生产建议维护索引集合替代。
      */
     private void deleteBitmapShards(String metric, String etype, String eid) {
         Set<String> keys = keyScanner.scan(String.format("bm:%s:%s:%s:*", metric, etype, eid));
@@ -363,85 +258,6 @@ public class CounterServiceImpl implements CounterService {
     }
 
     /**
-     * 读取 SDS 原始字节（固定结构，长度=字段数×4）。
-     */
-    private byte[] getRaw(String key) {
-        return redis.execute((RedisCallback<byte[]>) connection ->
-                connection.stringCommands().get(key.getBytes(StandardCharsets.UTF_8)));
-    }
-
-    /**
-     * 写入 SDS 原始字节（覆盖式写）。
-     */
-    private void setRaw(String key, byte[] val) {
-        redis.execute((RedisCallback<Void>) connection -> {
-            connection.stringCommands().set(key.getBytes(StandardCharsets.UTF_8), val);
-            return null;
-        });
-    }
-
-    /**
-     * 是否处于指数退避期：期间跳过重建并返回降级结果。
-     */
-    private boolean inBackoff(String entityType, String entityId) {
-        String bKey = String.format("backoff:sds-rebuild:until:%s:%s", entityType, entityId);
-        RBucket<Long> bucket = redisson.getBucket(bKey);
-        Long until = bucket.get();
-
-        return until != null && System.currentTimeMillis() < until;
-    }
-
-    /**
-     * 增加退避级别并设置下次允许尝试的时间（指数递增，封顶）。
-     */
-    private void escalateBackoff(String entityType, String entityId) {
-        String eKey = String.format("backoff:sds-rebuild:exp:%s:%s", entityType, entityId);
-        String uKey = String.format("backoff:sds-rebuild:until:%s:%s", entityType, entityId);
-
-        RBucket<Integer> expB = redisson.getBucket(eKey);
-        RBucket<Long> untilB = redisson.getBucket(uKey);
-        Integer exp = expB.get();
-
-        int nextExp = Math.min(exp == null ? 0 : exp + 1, 10);
-        long delay = Math.min(backoffBaseMs * (1L << nextExp), backoffMaxMs);
-        long until = System.currentTimeMillis() + delay;
-
-        // 设置过期时间，避免长时间残留
-        expB.set(nextExp);
-        untilB.set(until, Duration.ofMillis(delay + 1000));
-    }
-
-    /**
-     * 重置退避状态（成功重建后）。
-     */
-    private void resetBackoff(String entityType, String entityId) {
-        String eKey = String.format("backoff:sds-rebuild:exp:%s:%s", entityType, entityId);
-        String uKey = String.format("backoff:sds-rebuild:until:%s:%s", entityType, entityId);
-
-        try {
-            redisson.getBucket(eKey).delete();
-        } catch (Exception ignore) {}
-
-        try {
-            redisson.getBucket(uKey).delete();
-        } catch (Exception ignore) {}
-    }
-
-    /**
-     * 限流判断：单位窗口可重建次数，防止抖动与风暴。
-     */
-    private boolean allowedByRateLimiter(String entityType, String entityId) {
-        String rlKey = String.format("rl:sds-rebuild:%s:%s", entityType, entityId);
-        RRateLimiter limiter = redisson.getRateLimiter(rlKey);
-
-        // 初始化速率（如已存在则忽略）
-        limiter.trySetRate(RateType.OVERALL, ratePermits, Duration.ofSeconds(rateWindowSeconds));
-        limiter.trySetRate(RateType.OVERALL, ratePermits, Duration.ofSeconds(rateWindowSeconds));
-
-        return limiter.tryAcquire(1);
-    }
-
-    /**
      * 以大端序读取 32 位无符号整型。
      */
     private static long readInt32BE(byte[] buf, int off) {
@@ -452,24 +268,8 @@ public class CounterServiceImpl implements CounterService {
         return n;
     }
 
-    /**
-     * 以大端序写入 32 位无符号整型（截断到 0~2^32-1）。
-     */
-    private static void writeInt32BE(byte[] buf, int off, long val) {
-        long n = Math.max(0, Math.min(val, 0xFFFF_FFFFL));
-        buf[off] = (byte) ((n >>> 24) & 0xFF);
-        buf[off + 1] = (byte) ((n >>> 16) & 0xFF);
-        buf[off + 2] = (byte) ((n >>> 8) & 0xFF);
-        buf[off + 3] = (byte) (n & 0xFF);
-    }
-
-    /**
-     * 基于位图分片进行管道化 BITCOUNT 汇总，用于按事实重建计数。
-     * 说明：当前使用 KEYS 枚举分片（生产建议维护索引集合），结果按分片 BITCOUNT 求和。
-     */
     private long bitCountShardsPipelined(String metric, String etype, String eid) {
         String pattern = String.format("bm:%s:%s:%s:*", metric, etype, eid);
-        // 生产环境建议以索引集合替代 KEYS
         Set<String> keys = keyScanner.scan(pattern);
         if (keys.isEmpty()) return 0L;
 
@@ -490,24 +290,24 @@ public class CounterServiceImpl implements CounterService {
         return sum;
     }
 
-    // Redis 内嵌 Lua（Redis 5/6 的 Lua 5.1），位图原子切换（分片内偏移）
+    // BITFIELD 的 u32 槽与 v1 的大端编码一致。返回 2 时需补登记历史位图或恢复缺失快照。
     private static final String TOGGLE_LUA = """
-            local bmKey = KEYS[1]
-            local offset = tonumber(ARGV[1])
-            local op = ARGV[2] -- 'add' or 'remove'
-            local prev = redis.call('GETBIT', bmKey, offset)
-            if op == 'add' then
-              if prev == 1 then return 0 end
-              redis.call('SETBIT', bmKey, offset, 1)
-              redis.call('HSET', KEYS[2], ARGV[3], ARGV[4])
-              return 1
-            elseif op == 'remove' then
-              if prev == 0 then return 0 end
-              redis.call('SETBIT', bmKey, offset, 0)
-              redis.call('HSET', KEYS[2], ARGV[3], ARGV[4])
-              return 1
+            local revision = redis.call('GET', KEYS[4])
+            if revision == 'deleted' then return 0 end
+            local bit = tonumber(ARGV[2])
+            if redis.call('GETBIT', KEYS[1], ARGV[1]) == bit then return 0 end
+            local delta = bit == 1 and 1 or -1
+            local invalid = redis.call('STRLEN', KEYS[3]) ~= tonumber(ARGV[6])
+            redis.call('SADD', KEYS[5], KEYS[1])
+            if redis.call('HINCRBY', KEYS[6], ARGV[7], delta) == 0 then
+              redis.call('HDEL', KEYS[6], ARGV[7])
             end
-            return -1
+            redis.call('HSET', KEYS[2], ARGV[3], ARGV[4])
+            redis.call('SETBIT', KEYS[1], ARGV[1], bit)
+            if invalid then redis.call('SET', KEYS[3], string.rep(string.char(0), tonumber(ARGV[6]))) end
+            redis.call('BITFIELD', KEYS[3], 'OVERFLOW', 'SAT', 'INCRBY', 'u32', '#' .. ARGV[5], delta)
+            redis.call('SET', KEYS[4], ARGV[3])
+            if not revision or invalid then return 2 end
+            return 1
             """;
-
 }

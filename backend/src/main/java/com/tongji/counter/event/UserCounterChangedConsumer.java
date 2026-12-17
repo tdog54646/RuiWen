@@ -1,8 +1,8 @@
 package com.tongji.counter.event;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tongji.counter.schema.CounterKeys;
 import com.tongji.counter.schema.UserCounterKeys;
-import com.tongji.counter.service.UserCounterService;
 import com.tongji.knowpost.mapper.KnowPostMapper;
 import com.tongji.knowpost.model.KnowPost;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -23,15 +23,13 @@ public class UserCounterChangedConsumer {
     private final ObjectMapper objectMapper;
     private final KnowPostMapper knowPostMapper;
     private final StringRedisTemplate redis;
-    private final UserCounterService userCounterService;
     private final DefaultRedisScript<Long> applyScript;
 
     public UserCounterChangedConsumer(ObjectMapper objectMapper, KnowPostMapper knowPostMapper,
-                                      StringRedisTemplate redis, UserCounterService userCounterService) {
+                                      StringRedisTemplate redis) {
         this.objectMapper = objectMapper;
         this.knowPostMapper = knowPostMapper;
         this.redis = redis;
-        this.userCounterService = userCounterService;
         this.applyScript = new DefaultRedisScript<>();
         this.applyScript.setResultType(Long.class);
         this.applyScript.setScriptText(APPLY_LUA);
@@ -60,45 +58,38 @@ public class UserCounterChangedConsumer {
             eventId = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(message.getBytes(StandardCharsets.UTF_8)));
         }
-        int fieldIndex = "like".equals(event.getMetric()) ? 4 : 5;
+        int fieldIndex = "like".equals(event.getMetric()) ? 3 : 4;
         redis.execute(applyScript, List.of(
                         UserCounterKeys.sdsKey(post.getCreatorId()),
-                        "counter:user:dedup:" + eventId),
-                "5", "4", String.valueOf(fieldIndex), String.valueOf(event.getDelta()),
-                String.valueOf(7 * 24 * 3600));
-        KnowPost current = knowPostMapper.findById(postId);
-        if (current == null || "deleted".equals(current.getStatus())) {
-            userCounterService.rebuildAllCounters(post.getCreatorId());
-        }
+                        "counter:user:dedup:" + eventId,
+                        CounterKeys.revisionKey("knowpost", event.getEntityId()),
+                        CounterKeys.userPendingKey("knowpost", event.getEntityId())),
+                String.valueOf(fieldIndex), String.valueOf(event.getDelta()),
+                String.valueOf(7 * 24 * 3600), event.getMetric(), event.isSnapshotApplied() ? "1" : "0");
         ack.acknowledge();
     }
 
+    // 新事件只唤醒净增量结算。点赞与取消乱序、重复投递都不会按到达顺序重复加减。
     private static final String APPLY_LUA = """
-            if redis.call('SETNX', KEYS[2], '1') == 0 then return 0 end
-            redis.call('EXPIRE', KEYS[2], tonumber(ARGV[5]))
-            local schemaLen = tonumber(ARGV[1])
-            local fieldSize = tonumber(ARGV[2])
-            local idx = tonumber(ARGV[3])
-            local delta = tonumber(ARGV[4])
-            local function read32be(s, off)
-              local b = {string.byte(s, off + 1, off + 4)}
-              local n = 0
-              for i=1,4 do n = n * 256 + b[i] end
-              return n
+            if redis.call('GET', KEYS[3]) == 'deleted' then return 0 end
+            local delta = tonumber(ARGV[2])
+            local snapshotApplied = ARGV[5] == '1'
+            if snapshotApplied then
+              local pending = redis.call('HGET', KEYS[4], ARGV[4])
+              if not pending then return 0 end
+              if not string.match(pending, '^%-?%d+$') then error('invalid pending delta') end
+              delta = tonumber(pending)
             end
-            local function write32be(n)
-              local t = {}
-              for i=4,1,-1 do t[i] = n % 256; n = math.floor(n / 256) end
-              return string.char(unpack(t))
+            local len = redis.call('STRLEN', KEYS[1])
+            -- 缺失的作者快照由全量重建恢复，不能把一次互动写成完整作者统计。
+            if snapshotApplied and len ~= 20 then return 0 end
+            if not snapshotApplied and not redis.call('SET', KEYS[2], '1', 'EX', ARGV[3], 'NX') then
+              return 0
             end
-            local cnt = redis.call('GET', KEYS[1])
-            if not cnt or string.len(cnt) ~= schemaLen * fieldSize then
-              cnt = string.rep(string.char(0), schemaLen * fieldSize)
-            end
-            local off = (idx - 1) * fieldSize
-            local value = math.max(0, math.min(read32be(cnt, off) + delta, 4294967295))
-            cnt = string.sub(cnt, 1, off) .. write32be(value) .. string.sub(cnt, off + fieldSize + 1)
-            redis.call('SET', KEYS[1], cnt)
-            return value
+            if len ~= 20 then redis.call('SET', KEYS[1], string.rep(string.char(0), 20)) end
+            local updated = redis.call('BITFIELD', KEYS[1], 'OVERFLOW', 'SAT',
+                'INCRBY', 'u32', '#' .. ARGV[1], delta)
+            if snapshotApplied then redis.call('HDEL', KEYS[4], ARGV[4]) end
+            return updated[1]
             """;
 }

@@ -5,7 +5,10 @@ import com.tongji.auth.exception.BusinessException;
 import com.tongji.cache.hotkey.HotKeyDetector;
 import com.tongji.counter.service.CounterService;
 import com.tongji.knowpost.mapper.KnowPostMapper;
+import com.tongji.knowpost.model.KnowPost;
 import com.tongji.knowpost.model.KnowPostDetailRow;
+import com.tongji.knowpost.service.FeedCacheService;
+import com.tongji.knowpost.service.PostCommitTasks;
 import com.tongji.storage.OssStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,10 +34,13 @@ import static org.mockito.Mockito.when;
 
 class KnowPostDetailCachePolicyTest {
 
-    private static final String DETAIL_KEY = "knowpost:detail:42:v3";
+    private static final String DETAIL_KEY = "knowpost:detail:42:v4:A";
+    private final FeedCacheService cache = mock(FeedCacheService.class);
+    private final PostCommitTasks tasks = mock(PostCommitTasks.class);
     private final ObjectMapper json = new ObjectMapper();
     private final KnowPostMapper mapper = mock(KnowPostMapper.class);
     private final CounterService counters = mock(CounterService.class);
+    private final OssStorageService oss = mock(OssStorageService.class);
     @SuppressWarnings("unchecked")
     private final ValueOperations<String, String> values = mock(ValueOperations.class);
     private KnowPostServiceImpl service;
@@ -43,8 +49,49 @@ class KnowPostDetailCachePolicyTest {
     void setUp() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         when(redis.opsForValue()).thenReturn(values);
-        service = new KnowPostServiceImpl(mapper, null, json, mock(OssStorageService.class), null,
-                counters, null, redis, mock(HotKeyDetector.class), null, null);
+        when(cache.detailVersion(42L)).thenReturn("A");
+        service = new KnowPostServiceImpl(mapper, null, json, oss, cache,
+                counters, redis, mock(HotKeyDetector.class), null, tasks);
+    }
+
+    @Test
+    void aDetailReadCannotChangeObjectAccessEvenWhenTheDatabaseSnapshotIsOld() {
+        var published = row("published", "public");
+        published.setId(42L);
+        published.setCreatorId(7L);
+        when(mapper.findDetailById(42L)).thenReturn(published);
+        when(oss.isConfigured()).thenReturn(true);
+        service.getDetail(42L, null);
+        verify(oss, never()).setPostAssetsAccess(any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    @Test
+    void anOssFailureNeverDeletesCounterFacts() {
+        var post = KnowPost.builder().id(42L).creatorId(7L).status("published").build();
+        when(mapper.lockById(42L)).thenReturn(post);
+        when(mapper.softDelete(42L, 7L)).thenReturn(1);
+        org.mockito.Mockito.doThrow(new IllegalStateException("OSS unavailable"))
+                .when(tasks).changed(post);
+        assertThrows(IllegalStateException.class, () -> service.delete(7L, 42L));
+        verifyNoInteractions(counters);
+    }
+
+    @Test
+    void staleReadCannotPopulateTheNewDetailVersion() throws Exception {
+        var published = row("published", "public");
+        published.setId(42L);
+        published.setCreatorId(7L);
+        var hidden = row("published", "private");
+        hidden.setId(42L);
+        hidden.setCreatorId(7L);
+        when(mapper.findDetailById(42L)).thenReturn(published, hidden);
+        when(cache.detailVersion(42L)).thenReturn("A", "B");
+        service.getDetail(42L, null);
+        var old = ArgumentCaptor.forClass(String.class);
+        verify(values).set(eq(DETAIL_KEY), old.capture(), any(Duration.class));
+        when(values.get(DETAIL_KEY)).thenReturn(old.getValue());
+        assertThrows(BusinessException.class, () -> service.getDetail(42L, null));
+        verify(values, never()).set(eq("knowpost:detail:42:v4:B"), any(), any(Duration.class));
     }
 
     @Test

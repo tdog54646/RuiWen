@@ -8,7 +8,6 @@ import com.tongji.auth.exception.ErrorCode;
 import com.tongji.cache.hotkey.HotKeyDetector;
 import com.tongji.counter.service.CounterService;
 import com.tongji.knowpost.api.dto.KnowPostDetailResponse;
-import com.tongji.knowpost.event.KnowPostEvent;
 import com.tongji.knowpost.export.PdfExportService;
 import com.tongji.knowpost.id.SnowflakeIdGenerator;
 import com.tongji.knowpost.mapper.KnowPostMapper;
@@ -16,7 +15,7 @@ import com.tongji.knowpost.model.KnowPost;
 import com.tongji.knowpost.model.KnowPostDetailRow;
 import com.tongji.knowpost.service.FeedCacheService;
 import com.tongji.knowpost.service.KnowPostService;
-import com.tongji.relation.outbox.OutboxService;
+import com.tongji.knowpost.service.PostCommitTasks;
 import com.tongji.storage.OssStorageService;
 import jakarta.annotation.Resource;
 import lombok.RequiredArgsConstructor;
@@ -43,7 +42,6 @@ public class KnowPostServiceImpl implements KnowPostService {
     private final OssStorageService ossStorageService;
     private final FeedCacheService feedCacheService;
     private final CounterService counterService;
-    private final com.tongji.counter.service.UserCounterService userCounterService;
     private final StringRedisTemplate redis;
     private final HotKeyDetector hotKey;
     private final PdfExportService pdfExportService;
@@ -53,7 +51,7 @@ public class KnowPostServiceImpl implements KnowPostService {
             .followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
             .build();
     private final ConcurrentHashMap<String, Object> singleFlight = new ConcurrentHashMap<>();
-    private final OutboxService outboxService;
+    private final PostCommitTasks postTasks;
 
     /**
      * 创建草稿并返回新 ID。
@@ -126,6 +124,7 @@ public class KnowPostServiceImpl implements KnowPostService {
                 .status("published")
                 .updateTime(now)
                 .build();
+        KnowPost previous = lockOwnedPost(creatorId, id);
         int contentUpdated = mapper.updateContent(contentPost);
         if (contentUpdated == 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "知文不存在或无权限");
@@ -148,10 +147,7 @@ public class KnowPostServiceImpl implements KnowPostService {
         if (metadataUpdated == 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "知文不存在或无权限");
         }
-        enqueueKnowPostEvent(id, "KnowPostUpdated", "update");
-        syncPostAssetAcl(id);
-
-        feedCacheService.invalidatePostAfterCommit(creatorId, id);
+        postTasks.changed(previous);
     }
 
     /**
@@ -177,14 +173,13 @@ public class KnowPostServiceImpl implements KnowPostService {
                 .updateTime(Instant.now())
                 .build();
 
+        KnowPost previous = lockOwnedPost(creatorId, id);
         int updated = mapper.updateMetadata(post);
 
         if (updated == 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿不存在或无权限");
         }
-        enqueueKnowPostEvent(id, "KnowPostUpdated", "update");
-        syncPostAssetAcl(id);
-        feedCacheService.invalidatePostAfterCommit(creatorId, id);
+        postTasks.changed(previous);
     }
 
     /**
@@ -192,17 +187,12 @@ public class KnowPostServiceImpl implements KnowPostService {
      */
     @Transactional
     public void publish(long creatorId, long id) {
+        KnowPost previous = lockOwnedPost(creatorId, id);
         int updated = mapper.publish(id, creatorId);
         if (updated == 0) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿不存在或无权限");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请确认草稿已上传正文且尚未发布");
         }
-        enqueueKnowPostEvent(id, "KnowPostInserted", "insert");
-        syncPostAssetAcl(id);
-        try {
-            userCounterService.incrementPosts(creatorId, 1);
-        } catch (Exception ignored) {}
-
-        feedCacheService.invalidatePostAfterCommit(creatorId, id);
+        postTasks.changed(previous);
     }
 
     /**
@@ -225,14 +215,12 @@ public class KnowPostServiceImpl implements KnowPostService {
         if (!isValidVisible(visible)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "可见性取值非法");
         }
+        KnowPost previous = lockOwnedPost(creatorId, id);
         int updated = mapper.updateVisibility(id, creatorId, visible);
         if (updated == 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿不存在或无权限");
         }
-        String eventType = "public".equals(visible) ? "KnowPostPublic" : "KnowPostPrivate";
-        enqueueKnowPostEvent(id, eventType, visible);
-        syncPostAssetAcl(id);
-        feedCacheService.invalidatePostAfterCommit(creatorId, id);
+        postTasks.changed(previous);
     }
 
     /**
@@ -240,27 +228,20 @@ public class KnowPostServiceImpl implements KnowPostService {
      */
     @Transactional
     public void delete(long creatorId, long id) {
+        KnowPost previous = lockOwnedPost(creatorId, id);
         int updated = mapper.softDelete(id, creatorId);
         if (updated == 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿不存在或无权限");
         }
-        // 扣减作者维度计数（发文/获赞/获藏），并清理该文章的计数事实层（位图/SDS/聚合桶），
-        // 避免后续基于位图的重建把已删文章的点赞/收藏再次计入。
-        try {
-            Map<String, Long> counts = counterService.clearEntityCounts("knowpost", String.valueOf(id));
-            userCounterService.incrementPosts(creatorId, -1);
-            long like = counts.getOrDefault("like", 0L);
-            long fav = counts.getOrDefault("fav", 0L);
-            if (like > 0) userCounterService.incrementLikesReceived(creatorId, -(int) like);
-            if (fav > 0) userCounterService.incrementFavsReceived(creatorId, -(int) fav);
-        } catch (Exception ignored) {}
-        enqueueKnowPostEvent(id, "KnowPostDeleted", "delete");
-        syncPostAssetAcl(id);
-        feedCacheService.invalidatePostAfterCommit(creatorId, id);
+        postTasks.changed(previous);
     }
 
-    private void enqueueKnowPostEvent(long id, String eventType, String op) {
-        outboxService.insert("knowpost", id, eventType, new KnowPostEvent("knowpost", op, id));
+    private KnowPost lockOwnedPost(long creatorId, long id) {
+        KnowPost post = mapper.lockById(id);
+        if (post == null || !Long.valueOf(creatorId).equals(post.getCreatorId()) || "deleted".equals(post.getStatus())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "知文不存在或无权限");
+        }
+        return post;
     }
 
     private boolean isValidVisible(String visible) {
@@ -287,7 +268,7 @@ public class KnowPostServiceImpl implements KnowPostService {
      */
     @Transactional(readOnly = true)
     public KnowPostDetailResponse getDetail(long id, Long currentUserIdNullable) {
-        String pageKey = FeedCacheService.detailKey(id);
+        String pageKey = FeedCacheService.detailKey(id, feedCacheService.detailVersion(id));
         DetailContent base = readCachedDetail(pageKey);
         if (base == null) {
             Object lock = singleFlight.computeIfAbsent(pageKey, k -> new Object());
@@ -302,7 +283,7 @@ public class KnowPostServiceImpl implements KnowPostService {
         }
 
         String entityId = String.valueOf(id);
-        // 与 Feed 共用只读快照，避免读请求在增量尚未聚合时触发位图重建。
+        // 与 Feed 共用实时 SDS，位图校准独立在后台执行。
         Map<String, Long> counts = counterService.getCountsBatch("knowpost", List.of(entityId), List.of("like", "fav"))
                 .getOrDefault(entityId, Map.of());
         boolean liked = currentUserIdNullable != null && counterService.isLiked("knowpost", entityId, currentUserIdNullable);
@@ -336,8 +317,7 @@ public class KnowPostServiceImpl implements KnowPostService {
             redis.delete(pageKey);
             return null;
         }
-        hotKey.record(pageKey);
-        maybeExtendTtlDetail(pageKey);
+        hotKey.record("knowpost:detail:" + base.id());
         log.info("detail source=page key={}", pageKey);
         return base;
     }
@@ -351,7 +331,6 @@ public class KnowPostServiceImpl implements KnowPostService {
 
         boolean isPublic = isPubliclyCacheable(row);
         boolean isOwner = viewerId != null && viewerId.equals(row.getCreatorId());
-        syncPostAssetAcl(row);
         if (!isPublic && !isOwner) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "无权限查看");
         }
@@ -362,7 +341,8 @@ public class KnowPostServiceImpl implements KnowPostService {
             String contentReference = row.getContentObjectKey() == null
                     ? row.getContentUrl() : row.getContentObjectKey();
             contentUrl = ossStorageService.privateReadUrl(contentReference);
-            images = images.stream().map(ossStorageService::privateReadUrl).toList();
+            images = images.stream().map(url -> ossStorageService.privatePostImageReadUrl(id, url))
+                    .filter(java.util.Objects::nonNull).toList();
         }
         DetailContent base = new DetailContent(
                 String.valueOf(row.getId()), row.getTitle(), row.getDescription(), contentUrl, images,
@@ -374,7 +354,7 @@ public class KnowPostServiceImpl implements KnowPostService {
                 String json = objectMapper.writeValueAsString(base);
                 int baseTtl = 60;
                 int jitter = java.util.concurrent.ThreadLocalRandom.current().nextInt(30);
-                int target = hotKey.ttlForPublic(baseTtl, pageKey);
+                int target = hotKey.ttlForPublic(baseTtl, "knowpost:detail:" + id);
                 redis.opsForValue().set(pageKey, json, java.time.Duration.ofSeconds(Math.max(target, baseTtl + jitter)));
                 log.info("detail source=db key={}", pageKey);
             } catch (Exception e) {
@@ -382,35 +362,6 @@ public class KnowPostServiceImpl implements KnowPostService {
             }
         }
         return base;
-    }
-
-    private void maybeExtendTtlDetail(String key) {
-        int baseTtl = 60;
-        int target = hotKey.ttlForPublic(baseTtl, key);
-        Long currentTtl = redis.getExpire(key);
-        if (currentTtl != null && currentTtl >= 0 && currentTtl < target) {
-            redis.expire(key, java.time.Duration.ofSeconds(target));
-        }
-    }
-
-    private void syncPostAssetAcl(long id) {
-        KnowPostDetailRow row = mapper.findDetailById(id);
-        if (row != null) {
-            syncPostAssetAcl(row);
-        }
-    }
-
-    private void syncPostAssetAcl(KnowPostDetailRow row) {
-        if (!ossStorageService.isConfigured()) {
-            return;
-        }
-        boolean publicRead = "published".equals(row.getStatus()) && "public".equals(row.getVisible());
-        String contentReference = row.getContentObjectKey() == null
-                ? row.getContentUrl() : row.getContentObjectKey();
-        ossStorageService.setPostAssetsAccess(
-                contentReference,
-                parseStringArray(row.getImgUrls()),
-                publicRead);
     }
 
     static boolean isPubliclyCacheable(KnowPostDetailRow row) {

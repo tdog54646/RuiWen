@@ -8,7 +8,9 @@ import com.tongji.counter.service.CounterService;
 import com.tongji.knowpost.mapper.KnowPostMapper;
 import com.tongji.knowpost.model.FeedContentPage;
 import com.tongji.knowpost.model.KnowPostFeedRow;
+import com.tongji.knowpost.service.FeedCacheService;
 import com.tongji.knowpost.service.FeedResponseAssembler;
+import com.tongji.storage.OssStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -29,6 +31,10 @@ class KnowPostFeedServiceImplTest {
     private final CounterService counters = mock(CounterService.class);
     private final ObjectMapper json = new ObjectMapper();
     private final Map<String, String> stored = new HashMap<>();
+    private final Map<String, String> versions = new HashMap<>();
+    private final OssStorageService storage = mock(OssStorageService.class);
+    private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
+    private final FeedResponseAssembler assembler = new FeedResponseAssembler(counters, storage);
     private final Cache<String, FeedContentPage> publicCache = Caffeine.newBuilder().build();
     private final Cache<String, FeedContentPage> mineCache = Caffeine.newBuilder().build();
     private KnowPostFeedServiceImpl service;
@@ -36,16 +42,25 @@ class KnowPostFeedServiceImplTest {
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() {
-        StringRedisTemplate redis = mock(StringRedisTemplate.class);
         ValueOperations<String, String> values = mock(ValueOperations.class);
         when(redis.opsForValue()).thenReturn(values);
-        when(values.get(anyString())).thenAnswer(call -> stored.get(call.getArgument(0, String.class)));
+        when(values.get(anyString())).thenAnswer(call -> {
+            String key = call.getArgument(0);
+            return versions.getOrDefault(key, stored.get(key));
+        });
+        when(values.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenAnswer(call ->
+                versions.putIfAbsent(call.getArgument(0), call.getArgument(1)) == null);
+        when(redis.delete(anyCollection())).thenAnswer(call -> {
+            List<String> keys = call.getArgument(0);
+            versions.keySet().removeAll(keys);
+            return 1L;
+        });
         doAnswer(call -> {
             stored.put(call.getArgument(0), call.getArgument(1));
             return null;
         }).when(values).set(anyString(), anyString(), any(Duration.class));
-        service = new KnowPostFeedServiceImpl(mapper, redis, json, new FeedResponseAssembler(counters),
-                publicCache, mineCache, mock(HotKeyDetector.class));
+        service = new KnowPostFeedServiceImpl(mapper, redis, json, assembler,
+                new FeedCacheService(redis, publicCache, mineCache), mock(HotKeyDetector.class));
     }
 
     private KnowPostFeedRow post(long id) {
@@ -54,6 +69,66 @@ class KnowPostFeedServiceImplTest {
         row.setTitle("公开内容");
         row.setVisible("public");
         return row;
+    }
+
+    @Test
+    void lateDatabaseFillOnAnotherNodeCannotReviveRemovedPublicPost() {
+        var writer = new FeedCacheService(redis, Caffeine.newBuilder().build(), Caffeine.newBuilder().build());
+        when(mapper.listFeedPublic(21, 0)).thenAnswer(call -> {
+            var oldRows = List.of(post(12));
+            writer.invalidatePostNow(7L, 12L);
+            return oldRows;
+        }).thenReturn(List.of());
+
+        service.getPublicFeed(1, 20, null);
+        assertTrue(service.getPublicFeed(1, 20, null).items().isEmpty());
+        publicCache.invalidateAll();
+        assertTrue(service.getPublicFeed(1, 20, null).items().isEmpty());
+        verify(mapper, times(2)).listFeedPublic(21, 0);
+    }
+
+    @Test
+    void missedBroadcastDoesNotLeaveStalePublicProfileOrMineInLocalCache() {
+        var writer = new FeedCacheService(redis, Caffeine.newBuilder().build(), Caffeine.newBuilder().build());
+        when(redis.convertAndSend(anyString(), anyString())).thenThrow(new IllegalStateException("pubsub unavailable"));
+        when(mapper.listUserPublicPublished(7L, 21, 0)).thenReturn(List.of(post(12))).thenReturn(List.of());
+        when(mapper.listMyPublished(7L, 21, 0)).thenReturn(List.of(post(12))).thenReturn(List.of());
+        assertEquals(1, service.getUserPublicPublished(7, 1, 20, null).items().size());
+        assertEquals(1, service.getMyPublished(7, 1, 20).items().size());
+        writer.invalidatePostNow(7L, 12L);
+        assertTrue(service.getUserPublicPublished(7, 1, 20, null).items().isEmpty());
+        assertTrue(service.getMyPublished(7, 1, 20).items().isEmpty());
+    }
+
+    @Test
+    void signsPrivateCoversForEachOwnerResponseOnly() {
+        var privatePost = post(12);
+        privatePost.setVisible("private");
+        privatePost.setImgUrls("[\"posts/12/images/private.jpg\"]");
+        var publicPost = post(13);
+        publicPost.setImgUrls("[\"origin/public.jpg\"]");
+        when(mapper.listMyPublished(7L, 21, 0)).thenReturn(List.of(privatePost, publicPost));
+        when(storage.privatePostImageReadUrl(12L, "posts/12/images/private.jpg"))
+                .thenReturn("signed-1", "signed-2", "signed-3");
+
+        var first = service.getMyPublished(7, 1, 20);
+        assertEquals("signed-1", first.items().getFirst().coverImage());
+        assertEquals("origin/public.jpg", first.items().getLast().coverImage());
+        assertEquals("signed-2", service.getMyPublished(7, 1, 20).items().getFirst().coverImage());
+        var cached = mineCache.asMap().values().iterator().next();
+        assertEquals("posts/12/images/private.jpg", cached.items().getFirst().coverImage());
+        assertTrue(stored.values().stream().noneMatch(value -> value.contains("signed-")));
+        mineCache.invalidateAll();
+        assertEquals("signed-3", service.getMyPublished(7, 1, 20).items().getFirst().coverImage());
+        verify(mapper).listMyPublished(7L, 21, 0);
+        assertEquals(1, assembler.assemble(cached, 8L, 7L).items().size());
+        // 即使异常数据混入公开列表，访问者本人也只能在“我的发布”看到私密内容。
+        when(mapper.listUserPublicPublished(7L, 21, 0)).thenReturn(List.of(privatePost, publicPost));
+        var profile = service.getUserPublicPublished(7L, 1, 20, 7L);
+        assertEquals(1, profile.items().size());
+        assertEquals("13", profile.items().getFirst().id());
+        verify(storage, times(3)).privatePostImageReadUrl(12L, "posts/12/images/private.jpg");
+        verifyNoMoreInteractions(storage);
     }
 
     @Test

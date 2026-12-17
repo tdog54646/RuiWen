@@ -10,7 +10,17 @@ public final class CounterKeys {
         return String.format("cnt:%s:%s:%s", CounterSchema.SCHEMA_ID, entityType, entityId); // 固定结构计数（SDS）键
     }
 
+    public static String revisionKey(String entityType, String entityId) {
+        return "cnt:rev:" + CounterSchema.SCHEMA_ID + ":" + entityType + ":" + entityId;
+    }
 
+    public static String shardsKey(String entityType, String entityId) {
+        return "cnt:shards:" + CounterSchema.SCHEMA_ID + ":" + entityType + ":" + entityId;
+    }
+
+    public static String userPendingKey(String entityType, String entityId) {
+        return "cnt:user:pending:" + entityType + ":" + entityId;
+    }
 
     /**
      * 分片键：bm:{metric}:{etype}:{eid}:{chunk}

@@ -1,7 +1,6 @@
 package com.tongji.counter.event;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.tongji.counter.service.UserCounterService;
 import com.tongji.knowpost.mapper.KnowPostMapper;
 import com.tongji.knowpost.model.KnowPost;
 import org.junit.jupiter.api.Test;
@@ -26,7 +25,7 @@ class UserCounterChangedConsumerTest {
                 .thenThrow(new IllegalStateException("redis unavailable"));
         Acknowledgment ack = mock(Acknowledgment.class);
         UserCounterChangedConsumer consumer = new UserCounterChangedConsumer(
-                objectMapper, mapper, redis, mock(UserCounterService.class));
+                objectMapper, mapper, redis);
         String message = objectMapper.writeValueAsString(
                 CounterEvent.of("knowpost", "12", "like", 0, 8L, 1));
 

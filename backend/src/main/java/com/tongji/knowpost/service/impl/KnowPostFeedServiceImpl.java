@@ -2,17 +2,16 @@ package com.tongji.knowpost.service.impl;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.github.benmanes.caffeine.cache.Cache;
 import com.tongji.cache.hotkey.HotKeyDetector;
 import com.tongji.knowpost.api.dto.FeedPageResponse;
 import com.tongji.knowpost.mapper.KnowPostMapper;
 import com.tongji.knowpost.model.FeedContentPage;
 import com.tongji.knowpost.model.KnowPostFeedRow;
+import com.tongji.knowpost.service.FeedCacheService;
 import com.tongji.knowpost.service.FeedResponseAssembler;
 import com.tongji.knowpost.service.KnowPostFeedService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -20,7 +19,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
 /** 首页、我的发布和用户主页 Feed 的统一缓存/回源实现。 */
@@ -28,108 +26,76 @@ import java.util.concurrent.ThreadLocalRandom;
 public class KnowPostFeedServiceImpl implements KnowPostFeedService {
 
     private static final Logger log = LoggerFactory.getLogger(KnowPostFeedServiceImpl.class);
-    private static final int LAYOUT_VERSION = 3;
     private static final int MAX_PAGE_SIZE = 50;
 
     private final KnowPostMapper mapper;
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
     private final FeedResponseAssembler assembler;
-    private final Cache<String, FeedContentPage> feedPublicCache;
-    private final Cache<String, FeedContentPage> feedMineCache;
+    private final FeedCacheService cache;
     private final HotKeyDetector hotKey;
-    private final ConcurrentHashMap<String, Object> singleFlight = new ConcurrentHashMap<>();
 
     public KnowPostFeedServiceImpl(KnowPostMapper mapper,
                                    StringRedisTemplate redis,
                                    ObjectMapper objectMapper,
                                    FeedResponseAssembler assembler,
-                                   @Qualifier("feedPublicCache") Cache<String, FeedContentPage> feedPublicCache,
-                                   @Qualifier("feedMineCache") Cache<String, FeedContentPage> feedMineCache,
+                                   FeedCacheService cache,
                                    HotKeyDetector hotKey) {
         this.mapper = mapper;
         this.redis = redis;
         this.objectMapper = objectMapper;
         this.assembler = assembler;
-        this.feedPublicCache = feedPublicCache;
-        this.feedMineCache = feedMineCache;
+        this.cache = cache;
         this.hotKey = hotKey;
     }
 
     @Override
     public FeedPageResponse getPublicFeed(int page, int size, Long currentUserIdNullable) {
-        PageBounds bounds = PageBounds.of(page, size);
-        String key = "feed:public:" + bounds.size() + ":" + bounds.page() + ":v" + LAYOUT_VERSION;
-        return loadPage(new FeedQuery(
-                "public", key, bounds, currentUserIdNullable, false, 60, feedPublicCache,
-                (limit, offset) -> mapper.listFeedPublic(limit, offset), true));
+        return loadPage(new FeedQuery(Scope.PUBLIC, null, currentUserIdNullable, PageBounds.of(page, size),
+                mapper::listFeedPublic));
     }
 
     @Override
     public FeedPageResponse getMyPublished(long userId, int page, int size) {
-        PageBounds bounds = PageBounds.of(page, size);
-        String key = personalKey(userId, "all", bounds);
-        return loadPage(new FeedQuery(
-                "mine", key, bounds, userId, true, 30, feedMineCache,
-                (limit, offset) -> mapper.listMyPublished(userId, limit, offset), false));
+        return loadPage(new FeedQuery(Scope.MINE, userId, userId, PageBounds.of(page, size),
+                (limit, offset) -> mapper.listMyPublished(userId, limit, offset)));
     }
 
     @Override
     public FeedPageResponse getUserPublicPublished(long userId, int page, int size, Long currentUserId) {
-        PageBounds bounds = PageBounds.of(page, size);
-        String key = personalKey(userId, "public", bounds);
-        return loadPage(new FeedQuery(
-                "user-public", key, bounds, currentUserId, true, 30, feedMineCache,
-                (limit, offset) -> mapper.listUserPublicPublished(userId, limit, offset), false));
+        return loadPage(new FeedQuery(Scope.USER_PUBLIC, userId, currentUserId, PageBounds.of(page, size),
+                (limit, offset) -> mapper.listUserPublicPublished(userId, limit, offset)));
     }
 
     private FeedPageResponse loadPage(FeedQuery query) {
-        return assembler.assemble(loadContent(query), query.viewerId());
+        String baseKey = query.baseKey();
+        hotKey.record(baseKey);
+        FeedContentPage content = cache.getPage(baseKey, query.authorId(), key -> {
+            FeedContentPage cached = readRedisPage(key);
+            return cached != null ? cached : loadFromDatabase(query, key);
+        });
+        Long mineOwnerId = query.scope() == Scope.MINE ? query.authorId() : null;
+        return assembler.assemble(content, query.viewerId(), mineOwnerId);
     }
 
-    private FeedContentPage loadContent(FeedQuery query) {
-        FeedContentPage base = query.localCache().getIfPresent(query.key());
-        if (base != null) {
-            recordHit(query);
-            return base;
-        }
-
-        base = readRedisPage(query.key());
-        if (base != null) {
-            query.localCache().put(query.key(), base);
-            recordHit(query);
-            return base;
-        }
-
-        Object lock = singleFlight.computeIfAbsent(query.key(), ignored -> new Object());
-        try {
-            synchronized (lock) {
-                base = query.localCache().getIfPresent(query.key());
-                if (base == null) base = readRedisPage(query.key());
-                if (base == null) base = loadFromDatabase(query);
-                query.localCache().put(query.key(), base);
-                return base;
-            }
-        } finally {
-            singleFlight.remove(query.key(), lock);
-        }
-    }
-
-    private FeedContentPage loadFromDatabase(FeedQuery query) {
+    private FeedContentPage loadFromDatabase(FeedQuery query, String key) {
         int offset = (query.bounds().page() - 1) * query.bounds().size();
         List<KnowPostFeedRow> rows = query.loader().load(query.bounds().size() + 1, offset);
         boolean hasMore = rows.size() > query.bounds().size();
         if (hasMore) rows = new ArrayList<>(rows.subList(0, query.bounds().size()));
 
-        List<FeedContentPage.Item> items = mapRowsToContent(rows, query.includeTop());
+        List<FeedContentPage.Item> items = mapRowsToContent(rows, query.scope() != Scope.PUBLIC);
         FeedContentPage page = new FeedContentPage(
                 items, query.bounds().page(), query.bounds().size(), hasMore);
-        Duration ttl = Duration.ofSeconds(query.baseTtlSeconds()
-                + ThreadLocalRandom.current().nextInt(Math.max(2, query.baseTtlSeconds() / 2)));
-        writeRedisPage(query.key(), page, ttl);
-        hotKey.record(query.key());
+        // 仅在回源时按稳定键的热度设置 TTL，旧代次不会因反复命中而无限续期。
+        boolean isPublic = query.scope() == Scope.PUBLIC;
+        int baseTtl = isPublic ? 60 : 30;
+        int targetTtl = isPublic ? hotKey.ttlForPublic(baseTtl, query.baseKey())
+                : hotKey.ttlForMine(baseTtl, query.baseKey());
+        int jitter = ThreadLocalRandom.current().nextInt(baseTtl / 2);
+        writeRedisPage(key, page, Duration.ofSeconds(Math.max(targetTtl, baseTtl + jitter)));
         log.info("feed.{} source=db key={} page={} size={} hasMore={}",
-                query.scope(), query.key(), query.bounds().page(), query.bounds().size(), hasMore);
+                query.scope(), key, query.bounds().page(), query.bounds().size(), hasMore);
         return page;
     }
 
@@ -170,19 +136,6 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
         }
     }
 
-    private void recordHit(FeedQuery query) {
-        hotKey.record(query.key());
-        int target = query.publicPage()
-                ? hotKey.ttlForPublic(query.baseTtlSeconds(), query.key())
-                : hotKey.ttlForMine(query.baseTtlSeconds(), query.key());
-        Long current = redis.getExpire(query.key());
-        if (current != null && current >= 0 && current < target) {
-            redis.expire(query.key(), Duration.ofSeconds(target));
-        }
-        log.info("feed.{} source=cache key={} page={} size={}",
-                query.scope(), query.key(), query.bounds().page(), query.bounds().size());
-    }
-
     private List<String> parseStringArray(String json) {
         if (json == null || json.isBlank()) return Collections.emptyList();
         try {
@@ -192,20 +145,23 @@ public class KnowPostFeedServiceImpl implements KnowPostFeedService {
         }
     }
 
-    private String personalKey(long userId, String visibility, PageBounds bounds) {
-        return "feed:mine:" + userId + ":" + visibility + ":" + bounds.size() + ":"
-                + bounds.page() + ":v" + LAYOUT_VERSION;
-    }
-
     @FunctionalInterface
     private interface RowLoader {
         List<KnowPostFeedRow> load(int limit, int offset);
     }
 
-    private record FeedQuery(String scope, String key, PageBounds bounds, Long viewerId,
-                             boolean includeTop, int baseTtlSeconds,
-                             Cache<String, FeedContentPage> localCache,
-                             RowLoader loader, boolean publicPage) {}
+    private enum Scope { PUBLIC, MINE, USER_PUBLIC }
+
+    private record FeedQuery(Scope scope, Long authorId, Long viewerId, PageBounds bounds, RowLoader loader) {
+        String baseKey() {
+            String prefix = switch (scope) {
+                case PUBLIC -> "feed:public:";
+                case MINE -> "feed:mine:" + authorId + ":all:";
+                case USER_PUBLIC -> "feed:mine:" + authorId + ":public:";
+            };
+            return prefix + bounds.size() + ":" + bounds.page();
+        }
+    }
 
     private record PageBounds(int page, int size) {
         private static PageBounds of(int page, int size) {

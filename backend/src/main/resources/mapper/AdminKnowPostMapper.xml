@@ -61,24 +61,6 @@
         </where>
     </select>
 
-    <update id="updateVisibility">
-        UPDATE know_posts
-        SET visible = #{visible}, update_time = NOW()
-        WHERE id = #{id}
-    </update>
-
-    <update id="updateTop">
-        UPDATE know_posts
-        SET is_top = #{isTop}, update_time = NOW()
-        WHERE id = #{id}
-    </update>
-
-    <update id="softDelete">
-        UPDATE know_posts
-        SET status = 'deleted', update_time = NOW()
-        WHERE id = #{id}
-    </update>
-
     <select id="countAll" resultType="long">
         SELECT COUNT(*) FROM know_posts
     </select>

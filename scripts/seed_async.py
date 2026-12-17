@@ -160,13 +160,27 @@ def main():
 
         # ---------- 3. Redis 文章计数（位图+SDS）----------
         print("[3/4] 清理旧计数 + 写 like/fav(位图+SDS) ...")
+        # 重跑后需重新发现位图分片。版本与索引一并清理，已删除的帖子不参与重建。
+        reset_index = r.register_script("""
+            if redis.call('GET', KEYS[1]) == 'deleted' then return 0 end
+            redis.call('DEL', KEYS[1], KEYS[2])
+            return 1
+        """)
+        active_posts = []
         for pid, creator in posts:
             eid = str(pid)
+            if not reset_index(keys=[f"cnt:rev:{SCHEMA_ID}:{ENTITY_TYPE}:{eid}",
+                                     f"cnt:shards:{SCHEMA_ID}:{ENTITY_TYPE}:{eid}"]):
+                continue
+            active_posts.append((pid, creator))
             for pat in (f"bm:like:{ENTITY_TYPE}:{eid}:*", f"bm:fav:{ENTITY_TYPE}:{eid}:*"):
                 for k in r.scan_iter(match=pat, count=1000):
                     r.delete(k)
             r.delete(f"cnt:{SCHEMA_ID}:{ENTITY_TYPE}:{eid}",
                      f"agg:{SCHEMA_ID}:{ENTITY_TYPE}:{eid}")
+        posts = active_posts
+        if not posts:
+            return
 
         with conn.cursor() as cur:
             cur.execute("SELECT id FROM users WHERE email LIKE %s ORDER BY id", ("%@seed.ruiwen",))

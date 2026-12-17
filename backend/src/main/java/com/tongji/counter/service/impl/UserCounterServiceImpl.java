@@ -1,18 +1,19 @@
 package com.tongji.counter.service.impl;
 
+import com.tongji.counter.schema.CounterKeys;
 import com.tongji.counter.schema.UserCounterKeys;
 import com.tongji.counter.service.CounterService;
 import com.tongji.counter.service.UserCounterService;
 import com.tongji.knowpost.mapper.KnowPostMapper;
 import com.tongji.relation.mapper.RelationMapper;
-import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 用户维度计数服务实现。
@@ -93,49 +94,55 @@ public class UserCounterServiceImpl implements UserCounterService {
                 "5", "4", "2", String.valueOf(followers));
     }
 
-    /** 基于事实重建全部用户维度计数 */
+    /** 发布列表和待删除任务须来自同一个数据库快照，避免先排除已删文章再被清理任务扣除一次。 */
     @Override
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public void rebuildAllCounters(long userId) {
-        String key = UserCounterKeys.sdsKey(userId);
-        byte[] raw = redis.execute((RedisCallback<byte[]>) c -> c.stringCommands().get(key.getBytes(StandardCharsets.UTF_8)));
-        int len = 5 * 4;
-        byte[] buf = new byte[len];
-        if (raw != null && raw.length == len) {
-            // 保留已存在的值，按需覆盖
-            System.arraycopy(raw, 0, buf, 0, len);
-        }
-        // 从数据库读取 关注数、粉丝数
-        long followings = relationMapper.countFollowingActive(userId);
-        long followers = relationMapper.countFollowerActive(userId);
-
-        long posts;
+        if (knowPostMapper.lockCounterOwner(userId) == null
+                || knowPostMapper.hasPendingPublishedDeletion(userId)) return;
         List<Long> ids = knowPostMapper.listMyPublishedIds(userId);
-        if (ids != null && !ids.isEmpty()) {
-            posts = ids.size();
-            long likeSum = 0L;
-            long favSum = 0L;
-            for (Long id : ids) { // 聚合作者全部知文的获赞/获收藏总数
-                Map<String, Long> v = counterService.getCounts("knowpost", String.valueOf(id), List.of("like", "fav"));
-                likeSum += v.getOrDefault("like", 0L);
-                favSum += v.getOrDefault("fav", 0L);
-            }
-            write32be(buf, 2 * 4, posts);
-            write32be(buf, 3 * 4, likeSum);
-            write32be(buf, 4 * 4, favSum);
-        } else {
-            write32be(buf, 2 * 4, 0L);
-            write32be(buf, 3 * 4, 0L);
-            write32be(buf, 4 * 4, 0L);
+        List<String> keys = new ArrayList<>(1 + ids.size() * 3);
+        keys.add(UserCounterKeys.sdsKey(userId));
+        for (long id : ids) {
+            String postId = Long.toString(id);
+            keys.add(CounterKeys.sdsKey("knowpost", postId));
+            keys.add(CounterKeys.userPendingKey("knowpost", postId));
+            keys.add(CounterKeys.revisionKey("knowpost", postId));
         }
-        write32be(buf, 0, followings);
-        write32be(buf, 4, followers);
-
-        // 回写用户计数 SDS
-        redis.execute((RedisCallback<Void>) c -> {
-            c.stringCommands().set(key.getBytes(StandardCharsets.UTF_8), buf);
-            return null;
-        });
+        Long result = redis.execute(REBUILD, keys,
+                Integer.toString(relationMapper.countFollowingActive(userId)),
+                Integer.toString(relationMapper.countFollowerActive(userId)));
+        if (result != null && result < 0) {
+            // 保留原作者快照和所有未结算增量，通过现有读取路径触发坏快照的后台修复。
+            long invalid = ids.get(Math.toIntExact(-result - 1));
+            counterService.getCounts("knowpost", Long.toString(invalid), List.of("like", "fav"));
+        }
     }
+
+    // 文章 SDS 已含待消费的增量。读取和清空 pending 必须原子完成，防止迟到消息重复入账。
+    private static final DefaultRedisScript<Long> REBUILD = new DefaultRedisScript<>("""
+            local likes, favorites = 0, 0
+            local pending = {}
+            for i = 2, #KEYS, 3 do
+              local len = redis.call('STRLEN', KEYS[i])
+              local changes = redis.call('HLEN', KEYS[i + 1])
+              if len == 20 then
+                local counts = redis.call('BITFIELD_RO', KEYS[i], 'GET', 'u32', '#1', 'GET', 'u32', '#2')
+                likes = likes + counts[1]
+                favorites = favorites + counts[2]
+                if changes > 0 then pending[#pending + 1] = KEYS[i + 1] end
+              elseif changes > 0 or redis.call('EXISTS', KEYS[i], KEYS[i + 2]) > 0 then
+                return -((i - 2) / 3 + 1)
+              end
+            end
+            redis.call('SET', KEYS[1], string.rep(string.char(0), 20))
+            redis.call('BITFIELD', KEYS[1], 'OVERFLOW', 'SAT',
+              'SET', 'u32', '#0', ARGV[1], 'SET', 'u32', '#1', ARGV[2],
+              'SET', 'u32', '#2', (#KEYS - 1) / 3, 'SET', 'u32', '#3', math.min(likes, 4294967295),
+              'SET', 'u32', '#4', math.min(favorites, 4294967295))
+            for _, key in ipairs(pending) do redis.call('HDEL', key, 'like', 'fav') end
+            return 1
+            """, Long.class);
 
     private static final String INCR_FIELD_LUA = """
             
@@ -187,19 +194,4 @@ public class UserCounterServiceImpl implements UserCounterService {
             redis.call('SET', cntKey, cnt)
             return bounded
             """;
-
-    private static long read32be(byte[] buf, int off) {
-        if (buf == null || buf.length < off + 4) return 0L;
-        long n = 0L;
-        for (int i = 0; i < 4; i++) n = (n << 8) | (buf[off + i] & 0xFFL);
-        return n;
-    }
-
-    private static void write32be(byte[] buf, int off, long val) {
-        long n = Math.max(0, Math.min(val, 0xFFFF_FFFFL));
-        buf[off] = (byte) ((n >>> 24) & 0xFF);
-        buf[off + 1] = (byte) ((n >>> 16) & 0xFF);
-        buf[off + 2] = (byte) ((n >>> 8) & 0xFF);
-        buf[off + 3] = (byte) (n & 0xFF);
-    }
 }

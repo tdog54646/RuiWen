@@ -4,7 +4,6 @@ import com.tongji.knowpost.service.FeedCacheService;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.Message;
@@ -13,6 +12,8 @@ import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.stereotype.Component;
+
+import java.nio.charset.StandardCharsets;
 
 @Component
 @RequiredArgsConstructor
@@ -25,8 +26,7 @@ public class FeedPublicCacheRedisSubscriber implements MessageListener {
     @Override
     public void onMessage(Message message, byte[] pattern) {
         try {
-            log.debug("收到清缓存信息");
-            feedCacheService.deletePublicFeedLocalCaches();
+            feedCacheService.invalidateLocal(new String(message.getBody(), StandardCharsets.UTF_8));
         } catch (Exception e) {
             log.warn("Failed to invalidate public feed caches from redis pubsub: {}", e.getMessage());
         }

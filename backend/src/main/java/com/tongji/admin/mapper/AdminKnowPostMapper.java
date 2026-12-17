@@ -7,7 +7,7 @@ import org.apache.ibatis.annotations.Param;
 import java.util.List;
 
 /**
- * 知文后台管理 Mapper（管理员旁路：不带 creator_id 守卫，可操作任意知文）。
+ * 后台管理查询。文章写入统一经 KnowPostService 执行。
  */
 @Mapper
 public interface AdminKnowPostMapper {
@@ -28,15 +28,6 @@ public interface AdminKnowPostMapper {
                    @Param("status") String status,
                    @Param("visible") String visible,
                    @Param("creatorId") Long creatorId);
-
-    /** 管理员设置可见性（不校验作者）。 */
-    void updateVisibility(@Param("id") long id, @Param("visible") String visible);
-
-    /** 管理员设置置顶（不校验作者）。 */
-    void updateTop(@Param("id") long id, @Param("isTop") boolean isTop);
-
-    /** 管理员软删除（不校验作者）。 */
-    void softDelete(@Param("id") long id);
 
     /** 统计全部知文数。 */
     long countAll();

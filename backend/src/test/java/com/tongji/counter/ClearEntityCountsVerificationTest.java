@@ -83,6 +83,9 @@ class ClearEntityCountsVerificationTest {
         redis.delete("ucnt:" + TEST_UID);
         redis.delete(CounterKeys.sdsKey("knowpost", TEST_EID));
         redis.delete(CounterKeys.aggKey("knowpost", TEST_EID));
+        redis.delete(CounterKeys.revisionKey("knowpost", TEST_EID));
+        redis.delete(CounterKeys.shardsKey("knowpost", TEST_EID));
+        redis.delete(CounterKeys.userPendingKey("knowpost", TEST_EID));
         deleteByPattern("bm:like:knowpost:" + TEST_EID + ":*");
         deleteByPattern("bm:fav:knowpost:" + TEST_EID + ":*");
     }

@@ -1,9 +1,6 @@
 package com.tongji.storage;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tongji.knowpost.mapper.KnowPostMapper;
-import com.tongji.knowpost.model.KnowPostDetailRow;
 import com.tongji.storage.config.OssProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,7 +22,7 @@ public class OssAclReconciliationService {
     private final KnowPostMapper knowPostMapper;
     private final OssStorageService ossStorageService;
     private final OssProperties properties;
-    private final ObjectMapper objectMapper;
+    private final PostAssetService assets;
 
     @EventListener(ApplicationReadyEvent.class)
     public void reconcileAfterStartup() {
@@ -44,28 +41,12 @@ public class OssAclReconciliationService {
         int succeeded = 0;
         for (Long id : ids) {
             try {
-                KnowPostDetailRow row = knowPostMapper.findDetailById(id);
-                if (row == null) continue;
-                boolean publicRead = "published".equals(row.getStatus())
-                        && "public".equals(row.getVisible());
-                String contentReference = row.getContentObjectKey() == null
-                        ? row.getContentUrl() : row.getContentObjectKey();
-                ossStorageService.setPostAssetsAccess(
-                        contentReference, parseImages(row.getImgUrls()), publicRead);
+                assets.reconcile(id);
                 succeeded++;
             } catch (Exception error) {
                 log.warn("OSS ACL 校准失败 postId={}: {}", id, error.getMessage());
             }
         }
         log.info("OSS ACL 历史数据校准完成 total={} succeeded={}", ids.size(), succeeded);
-    }
-
-    private List<String> parseImages(String json) {
-        if (json == null || json.isBlank()) return List.of();
-        try {
-            return objectMapper.readValue(json, new TypeReference<>() {});
-        } catch (Exception ignored) {
-            return List.of();
-        }
     }
 }

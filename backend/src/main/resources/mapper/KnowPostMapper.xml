@@ -36,6 +36,10 @@
         SELECT * FROM know_posts WHERE id = #{id}
     </select>
 
+    <select id="lockById" resultMap="KnowPostResultMap" useCache="false" flushCache="true">
+        SELECT * FROM know_posts WHERE id = #{id} FOR UPDATE
+    </select>
+
     <update id="updateContent" parameterType="com.tongji.knowpost.model.KnowPost">
         UPDATE know_posts
         <set>
@@ -69,6 +73,8 @@
         UPDATE know_posts
         SET status = 'published', publish_time = NOW(), update_time = NOW()
         WHERE id = #{id} AND creator_id = #{creatorId} AND status = 'draft'
+          AND NULLIF(TRIM(content_url), '') IS NOT NULL
+          AND NULLIF(TRIM(content_object_key), '') IS NOT NULL
     </update>
 
     <!-- 设置置顶 -->
@@ -204,4 +210,18 @@
         LIMIT 1
     </select>
 
+    <select id="lockCounterOwner" resultType="java.lang.Long" useCache="false" flushCache="true">
+        SELECT id FROM users WHERE id = #{creatorId} FOR UPDATE
+    </select>
+
+    <select id="hasPendingPublishedDeletion" resultType="boolean" useCache="false">
+        SELECT EXISTS (
+            SELECT 1
+            FROM outbox task
+            JOIN know_posts p ON p.id = task.aggregate_id
+            WHERE task.aggregate_type = 'post_maintenance'
+              AND task.type = 'DELETE_PUBLISHED'
+              AND p.creator_id = #{creatorId}
+        )
+    </select>
 </mapper>
