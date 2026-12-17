@@ -9,10 +9,10 @@ import com.tongji.counter.schema.CounterSchema;
 import com.tongji.counter.service.CounterService;
 import org.redisson.api.*;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.serializer.RedisSerializer;
 import org.springframework.stereotype.Service;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,7 +37,6 @@ public class CounterServiceImpl implements CounterService {
     private final StringRedisTemplate redis;
     private final DefaultRedisScript<Long> toggleScript;
     private final CounterEventProducer eventProducer;
-    private final ApplicationEventPublisher eventPublisher;
     private final RedissonClient redisson;
     private final RedisKeyScanner keyScanner;
     private static final Logger log = LoggerFactory.getLogger(CounterServiceImpl.class);
@@ -53,11 +52,9 @@ public class CounterServiceImpl implements CounterService {
     private long backoffMaxMs;
 
     public CounterServiceImpl(StringRedisTemplate redis, CounterEventProducer eventProducer,
-                              ApplicationEventPublisher eventPublisher, RedissonClient redisson,
-                              RedisKeyScanner keyScanner) {
+                              RedissonClient redisson, RedisKeyScanner keyScanner) {
         this.redis = redis;
         this.eventProducer = eventProducer;
-        this.eventPublisher = eventPublisher;
         this.redisson = redisson;
         this.keyScanner = keyScanner;
         this.toggleScript = new DefaultRedisScript<>();
@@ -134,8 +131,6 @@ public class CounterServiceImpl implements CounterService {
                 // 位图与 Redis Outbox 已原子持久化，后台 relay 会继续补投，不能回滚事实位。
                 log.warn("Counter event queued for relay, eventId={}", event.getEventId(), publishError);
             }
-            // 本地事件：触发缓存失效/旁路更新等快速路径
-            eventPublisher.publishEvent(event);
         }
         return ok;
     }
@@ -272,13 +267,13 @@ public class CounterServiceImpl implements CounterService {
             keys.add(CounterKeys.sdsKey(entityType, eid));
         }
 
-        // 管道批量 GET：将多个 SDS 读取合并到一次往返
+        // SDS 存储二进制计数，显式保留原始字节，避免 StringRedisTemplate 将结果解码成字符串。
         List<Object> raws = redis.executePipelined((RedisCallback<Object>) connection -> {
             for (String k : keys) {
                 connection.stringCommands().get(k.getBytes(StandardCharsets.UTF_8));
             }
             return null;
-        });
+        }, RedisSerializer.byteArray());
 
         int expectedLen = CounterSchema.SCHEMA_LEN * CounterSchema.FIELD_SIZE;
         for (int i = 0; i < entityIds.size(); i++) {

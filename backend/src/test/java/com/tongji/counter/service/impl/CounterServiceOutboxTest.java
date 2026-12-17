@@ -4,7 +4,6 @@ import com.tongji.cache.RedisKeyScanner;
 import com.tongji.counter.event.CounterEventProducer;
 import org.junit.jupiter.api.Test;
 import org.redisson.api.RedissonClient;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -24,12 +23,11 @@ class CounterServiceOutboxTest {
         CounterEventProducer producer = mock(CounterEventProducer.class);
         when(producer.serialize(any())).thenReturn("{\"eventId\":\"evt-1\"}");
         doThrow(new IllegalStateException("broker unavailable")).when(producer).publish(any());
-        ApplicationEventPublisher localEvents = mock(ApplicationEventPublisher.class);
         CounterServiceImpl service = new CounterServiceImpl(
-                redis, producer, localEvents, mock(RedissonClient.class), mock(RedisKeyScanner.class));
+                redis, producer, mock(RedissonClient.class), mock(RedisKeyScanner.class));
 
         assertTrue(service.like("knowpost", "12", 7L));
-        verify(localEvents).publishEvent((Object) any(com.tongji.counter.event.CounterEvent.class));
+        verify(producer).publish(any());
         verify(hashes, never()).delete(eq(CounterEventProducer.OUTBOX_KEY), any());
     }
 }

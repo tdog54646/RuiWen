@@ -2,7 +2,7 @@ package com.tongji.knowpost.service;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.tongji.cache.RedisKeyScanner;
-import com.tongji.knowpost.api.dto.FeedPageResponse;
+import com.tongji.knowpost.model.FeedContentPage;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -21,13 +21,13 @@ public class FeedCacheService {
 
     private final StringRedisTemplate redis;
     private final RedisKeyScanner keyScanner;
-    private final Cache<String, FeedPageResponse> feedPublicCache;
-    private final Cache<String, FeedPageResponse> feedMineCache;
+    private final Cache<String, FeedContentPage> feedPublicCache;
+    private final Cache<String, FeedContentPage> feedMineCache;
 
     public FeedCacheService(StringRedisTemplate redis,
                             RedisKeyScanner keyScanner,
-                            @Qualifier("feedPublicCache") Cache<String, FeedPageResponse> feedPublicCache,
-                            @Qualifier("feedMineCache") Cache<String, FeedPageResponse> feedMineCache) {
+                            @Qualifier("feedPublicCache") Cache<String, FeedContentPage> feedPublicCache,
+                            @Qualifier("feedMineCache") Cache<String, FeedContentPage> feedMineCache) {
         this.redis = redis;
         this.keyScanner = keyScanner;
         this.feedPublicCache = feedPublicCache;
@@ -59,12 +59,15 @@ public class FeedCacheService {
         }
     }
 
+    public static String detailKey(long postId) {
+        return "knowpost:detail:" + postId + ":v3";
+    }
+
     public void invalidatePostNow(long creatorId, long postId) {
         deletePublicFeedCaches();
         deletePersonalFeedCaches(creatorId);
         try {
-            redis.delete("knowpost:detail:" + postId + ":v2");
-            redis.delete("feed:item:" + postId);
+            redis.delete(detailKey(postId));
         } catch (Exception e) {
             log.warn("Redis detail cache invalidation failed, postId={}", postId, e);
         }

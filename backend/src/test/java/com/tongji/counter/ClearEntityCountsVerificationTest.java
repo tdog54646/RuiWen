@@ -13,7 +13,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.redisson.api.RedissonClient;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.RedisCallback;
@@ -66,7 +65,7 @@ class ClearEntityCountsVerificationTest {
 
         counterService = new CounterServiceImpl(
                 redis, mock(CounterEventProducer.class),
-                mock(ApplicationEventPublisher.class), mock(RedissonClient.class), new RedisKeyScanner(redis));
+                mock(RedissonClient.class), new RedisKeyScanner(redis));
         userCounterService = new UserCounterServiceImpl(
                 redis, mock(KnowPostMapper.class), counterService, mock(RelationMapper.class));
     }

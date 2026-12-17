@@ -48,7 +48,6 @@ public class KnowPostServiceImpl implements KnowPostService {
     private final HotKeyDetector hotKey;
     private final PdfExportService pdfExportService;
     private static final Logger log = LoggerFactory.getLogger(KnowPostServiceImpl.class);
-    private static final int DETAIL_LAYOUT_VER = 2;
     private static final java.net.http.HttpClient HTTP_CLIENT = java.net.http.HttpClient.newBuilder()
             .connectTimeout(java.time.Duration.ofSeconds(5))
             .followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
@@ -254,8 +253,6 @@ public class KnowPostServiceImpl implements KnowPostService {
             long fav = counts.getOrDefault("fav", 0L);
             if (like > 0) userCounterService.incrementLikesReceived(creatorId, -(int) like);
             if (fav > 0) userCounterService.incrementFavsReceived(creatorId, -(int) fav);
-            // 同步清理 Feed 维度的计数快照，避免详情/Feed 读到陈旧赞数
-            redis.delete("feed:count:" + id);
         } catch (Exception ignored) {}
         enqueueKnowPostEvent(id, "KnowPostDeleted", "delete");
         syncPostAssetAcl(id);
@@ -290,196 +287,108 @@ public class KnowPostServiceImpl implements KnowPostService {
      */
     @Transactional(readOnly = true)
     public KnowPostDetailResponse getDetail(long id, Long currentUserIdNullable) {
-        String pageKey = "knowpost:detail:" + id + ":v" + DETAIL_LAYOUT_VER;
-        String cached = redis.opsForValue().get(pageKey);
-        if (cached != null) {
-            if ("NULL".equals(cached)) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "内容不存在");
-            }
+        String pageKey = FeedCacheService.detailKey(id);
+        DetailContent base = readCachedDetail(pageKey);
+        if (base == null) {
+            Object lock = singleFlight.computeIfAbsent(pageKey, k -> new Object());
             try {
-                KnowPostDetailResponse base = objectMapper.readValue(cached, KnowPostDetailResponse.class);
-                if (!"public".equals(base.visible())) {
-                    redis.delete(pageKey);
-                    throw new BusinessException(ErrorCode.BAD_REQUEST, "无权限查看");
+                synchronized (lock) {
+                    base = readCachedDetail(pageKey);
+                    if (base == null) base = loadDetail(id, currentUserIdNullable, pageKey);
                 }
-                hotKey.record(pageKey);
-                maybeExtendTtlDetail(pageKey);
-                String cntKey = "feed:count:" + id;
-                String cntJson = redis.opsForValue().get(cntKey);
-                Long likeCount = base.likeCount();
-                Long favoriteCount = base.favoriteCount();
-                if (cntJson != null) {
-                    try {
-                        Map<String, Long> cm = objectMapper.readValue(cntJson, new TypeReference<Map<String, Long>>(){});
-                        likeCount = cm.getOrDefault("like", likeCount == null ? 0L : likeCount);
-                        favoriteCount = cm.getOrDefault("fav", favoriteCount == null ? 0L : favoriteCount);
-                    } catch (Exception ignored) {}
-                }
-                boolean liked = currentUserIdNullable != null && counterService.isLiked("knowpost", String.valueOf(id), currentUserIdNullable);
-                boolean faved = currentUserIdNullable != null && counterService.isFaved("knowpost", String.valueOf(id), currentUserIdNullable);
-                log.info("detail source=page key={}", pageKey);
-                return new KnowPostDetailResponse(
-                        String.valueOf(id),
-                        base.title(),
-                        base.description(),
-                        base.contentUrl(),
-                        base.images(),
-                        base.tags(),
-                        base.authorId(),
-                        base.authorAvatar(),
-                        base.authorNickname(),
-                        base.authorTagJson(),
-                        likeCount,
-                        favoriteCount,
-                        liked,
-                        faved,
-                        base.isTop(),
-                        base.visible(),
-                        base.type(),
-                        base.publishTime()
-                );
-            } catch (Exception ignored) {}
+            } finally {
+                singleFlight.remove(pageKey, lock);
+            }
         }
 
-        Object lock = singleFlight.computeIfAbsent(pageKey, k -> new Object());
-        synchronized (lock) {
-            String again = redis.opsForValue().get(pageKey);
-            if (again != null && !"NULL".equals(again)) {
-                try {
-                    KnowPostDetailResponse base = objectMapper.readValue(again, KnowPostDetailResponse.class);
-                    if (!"public".equals(base.visible())) {
-                        redis.delete(pageKey);
-                        throw new BusinessException(ErrorCode.BAD_REQUEST, "无权限查看");
-                    }
-                    hotKey.record(pageKey);
-                    maybeExtendTtlDetail(pageKey);
-                    String cntKey = "feed:count:" + id;
-                    String cntJson = redis.opsForValue().get(cntKey);
-                    Long likeCount = base.likeCount();
-                    Long favoriteCount = base.favoriteCount();
-                    if (cntJson != null) {
-                        try {
-                            Map<String, Long> cm = objectMapper.readValue(cntJson, new TypeReference<Map<String, Long>>(){});
-                            likeCount = cm.getOrDefault("like", likeCount == null ? 0L : likeCount);
-                            favoriteCount = cm.getOrDefault("fav", favoriteCount == null ? 0L : favoriteCount);
-                        } catch (Exception ignored) {}
-                    }
-                    boolean liked = currentUserIdNullable != null && counterService.isLiked("knowpost", String.valueOf(id), currentUserIdNullable);
-                    boolean faved = currentUserIdNullable != null && counterService.isFaved("knowpost", String.valueOf(id), currentUserIdNullable);
-                    log.info("detail source=page(after-flight) key={}", pageKey);
-                    singleFlight.remove(pageKey);
-                    return new KnowPostDetailResponse(
-                            String.valueOf(id),
-                            base.title(),
-                            base.description(),
-                            base.contentUrl(),
-                            base.images(),
-                            base.tags(),
-                            base.authorId(),
-                            base.authorAvatar(),
-                            base.authorNickname(),
-                            base.authorTagJson(),
-                            likeCount,
-                            favoriteCount,
-                            liked,
-                            faved,
-                            base.isTop(),
-                            base.visible(),
-                            base.type(),
-                            base.publishTime()
-                    );
-                } catch (Exception ignored) {}
-            }
+        String entityId = String.valueOf(id);
+        // 与 Feed 共用只读快照，避免读请求在增量尚未聚合时触发位图重建。
+        Map<String, Long> counts = counterService.getCountsBatch("knowpost", List.of(entityId), List.of("like", "fav"))
+                .getOrDefault(entityId, Map.of());
+        boolean liked = currentUserIdNullable != null && counterService.isLiked("knowpost", entityId, currentUserIdNullable);
+        boolean faved = currentUserIdNullable != null && counterService.isFaved("knowpost", entityId, currentUserIdNullable);
+        return new KnowPostDetailResponse(
+                entityId, base.title(), base.description(), base.contentUrl(), base.images(), base.tags(),
+                base.authorId(), base.authorAvatar(), base.authorNickname(), base.authorTagJson(),
+                counts.getOrDefault("like", 0L), counts.getOrDefault("fav", 0L), liked, faved,
+                base.isTop(), base.visible(), base.type(), base.publishTime());
+    }
 
-            KnowPostDetailRow row = mapper.findDetailById(id);
-            if (row == null || "deleted".equals(row.getStatus())) {
-                redis.opsForValue().set(pageKey, "NULL", java.time.Duration.ofSeconds(30 + java.util.concurrent.ThreadLocalRandom.current().nextInt(31)));
-                singleFlight.remove(pageKey);
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "内容不存在");
-            }
+    private record DetailContent(
+            String id, String title, String description, String contentUrl, List<String> images,
+            List<String> tags, String authorId, String authorAvatar, String authorNickname,
+            String authorTagJson, Boolean isTop, String visible, String type, Instant publishTime) {}
 
-            boolean isPublic = isPubliclyCacheable(row);
-            boolean isOwner = currentUserIdNullable != null && row.getCreatorId() != null && currentUserIdNullable.equals(row.getCreatorId());
-            syncPostAssetAcl(row);
-            if (!isPublic && !isOwner) {
-                singleFlight.remove(pageKey);
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "无权限查看");
-            }
-
-            List<String> images = parseStringArray(row.getImgUrls());
-            String contentUrl = row.getContentUrl();
-            if (!isPublic) {
-                String contentReference = row.getContentObjectKey() == null
-                        ? row.getContentUrl() : row.getContentObjectKey();
-                contentUrl = ossStorageService.privateReadUrl(contentReference);
-                images = images.stream().map(ossStorageService::privateReadUrl).toList();
-            }
-            List<String> tags = parseStringArray(row.getTags());
-            Map<String, Long> counts = counterService.getCounts("knowpost", String.valueOf(row.getId()), List.of("like", "fav"));
-            Long likeCount = counts.getOrDefault("like", 0L);
-            Long favoriteCount = counts.getOrDefault("fav", 0L);
-
-            KnowPostDetailResponse resp = new KnowPostDetailResponse(
-                    String.valueOf(row.getId()),
-                    row.getTitle(),
-                    row.getDescription(),
-                    contentUrl,
-                    images,
-                    tags,
-                    String.valueOf(row.getCreatorId()),
-                    row.getAuthorAvatar(),
-                    row.getAuthorNickname(),
-                    row.getAuthorTagJson(),
-                    likeCount,
-                    favoriteCount,
-                    null,
-                    null,
-                    row.getIsTop(),
-                    row.getVisible(),
-                    row.getType(),
-                    row.getPublishTime()
-            );
-            if (isPublic) {
-                try {
-                    String json = objectMapper.writeValueAsString(resp);
-                    int baseTtl = 60;
-                    int jitter = java.util.concurrent.ThreadLocalRandom.current().nextInt(30);
-                    int target = hotKey.ttlForPublic(baseTtl, pageKey);
-                    redis.opsForValue().set(pageKey, json, java.time.Duration.ofSeconds(Math.max(target, baseTtl + jitter)));
-                    log.info("detail source=db key={}", pageKey);
-                } catch (Exception ignored) {}
-            }
-            boolean liked = currentUserIdNullable != null && counterService.isLiked("knowpost", String.valueOf(row.getId()), currentUserIdNullable);
-            boolean faved = currentUserIdNullable != null && counterService.isFaved("knowpost", String.valueOf(row.getId()), currentUserIdNullable);
-            singleFlight.remove(pageKey);
-            return new KnowPostDetailResponse(
-                    String.valueOf(row.getId()),
-                    resp.title(),
-                    resp.description(),
-                    resp.contentUrl(),
-                    resp.images(),
-                    resp.tags(),
-                    resp.authorId(),
-                    resp.authorAvatar(),
-                    resp.authorNickname(),
-                    resp.authorTagJson(),
-                    resp.likeCount(),
-                    resp.favoriteCount(),
-                    liked,
-                    faved,
-                    resp.isTop(),
-                    resp.visible(),
-                    resp.type(),
-                    resp.publishTime()
-            );
+    private DetailContent readCachedDetail(String pageKey) {
+        String cached = redis.opsForValue().get(pageKey);
+        if (cached == null) return null;
+        if ("NULL".equals(cached)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "内容不存在");
         }
+        DetailContent base;
+        try {
+            base = objectMapper.readValue(cached, DetailContent.class);
+        } catch (JsonProcessingException e) {
+            redis.delete(pageKey);
+            return null;
+        }
+        if (base == null || !"public".equals(base.visible())) {
+            redis.delete(pageKey);
+            return null;
+        }
+        hotKey.record(pageKey);
+        maybeExtendTtlDetail(pageKey);
+        log.info("detail source=page key={}", pageKey);
+        return base;
+    }
+
+    private DetailContent loadDetail(long id, Long viewerId, String pageKey) {
+        KnowPostDetailRow row = mapper.findDetailById(id);
+        if (row == null || "deleted".equals(row.getStatus())) {
+            redis.opsForValue().set(pageKey, "NULL", java.time.Duration.ofSeconds(30 + java.util.concurrent.ThreadLocalRandom.current().nextInt(31)));
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "内容不存在");
+        }
+
+        boolean isPublic = isPubliclyCacheable(row);
+        boolean isOwner = viewerId != null && viewerId.equals(row.getCreatorId());
+        syncPostAssetAcl(row);
+        if (!isPublic && !isOwner) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "无权限查看");
+        }
+
+        List<String> images = parseStringArray(row.getImgUrls());
+        String contentUrl = row.getContentUrl();
+        if (!isPublic) {
+            String contentReference = row.getContentObjectKey() == null
+                    ? row.getContentUrl() : row.getContentObjectKey();
+            contentUrl = ossStorageService.privateReadUrl(contentReference);
+            images = images.stream().map(ossStorageService::privateReadUrl).toList();
+        }
+        DetailContent base = new DetailContent(
+                String.valueOf(row.getId()), row.getTitle(), row.getDescription(), contentUrl, images,
+                parseStringArray(row.getTags()), String.valueOf(row.getCreatorId()), row.getAuthorAvatar(),
+                row.getAuthorNickname(), row.getAuthorTagJson(), row.getIsTop(), row.getVisible(),
+                row.getType(), row.getPublishTime());
+        if (isPublic) {
+            try {
+                String json = objectMapper.writeValueAsString(base);
+                int baseTtl = 60;
+                int jitter = java.util.concurrent.ThreadLocalRandom.current().nextInt(30);
+                int target = hotKey.ttlForPublic(baseTtl, pageKey);
+                redis.opsForValue().set(pageKey, json, java.time.Duration.ofSeconds(Math.max(target, baseTtl + jitter)));
+                log.info("detail source=db key={}", pageKey);
+            } catch (Exception e) {
+                log.warn("detail cache write failed, key={}", pageKey, e);
+            }
+        }
+        return base;
     }
 
     private void maybeExtendTtlDetail(String key) {
         int baseTtl = 60;
         int target = hotKey.ttlForPublic(baseTtl, key);
         Long currentTtl = redis.getExpire(key);
-        if (currentTtl < target) {
+        if (currentTtl != null && currentTtl >= 0 && currentTtl < target) {
             redis.expire(key, java.time.Duration.ofSeconds(target));
         }
     }
